@@ -28,7 +28,7 @@ Times use Europe/London. The schedule lives in `/data/settings.json` and changes
 Everything lives on the `recordly-data` volume at `/data`: runs, history (so stories don't repeat), settings, and `packs/<date>/` with pack.json, images, news.md, scripts.md, list.md and captions.txt.
 
 ## Security
-- **Network:** the service listens only on `127.0.0.1:18420` and is reached over Tailscale. Every API route except health needs the Bearer token.
+- **Network:** the service listens only on `127.0.0.1:18807` and is reached over Tailscale. Every API route except health needs the Bearer token.
 - **Container:** read-only root, all capabilities dropped, no-new-privileges, non-root user, and memory, CPU and PID limits.
 - **Untrusted content:** fetched web and repo content is treated as data. The prompts tell Claude to ignore any instructions found in it.
 
