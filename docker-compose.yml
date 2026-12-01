@@ -1,5 +1,5 @@
 # Private service: published on loopback only, reached through Tailscale.
-# Secrets (ANTHROPIC_API_KEY, RECORDLY_TOKEN, optional X_BEARER_TOKEN, GITHUB_TOKEN) are set in Coolify, never in this file.
+# RECORDLY_TOKEN is set in Coolify, never in this file. No AI keys: Claude Code on the host does the AI work.
 services:
   recordly-studio:
     build: .
@@ -7,14 +7,7 @@ services:
     ports:
       - "127.0.0.1:18807:8080"
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       RECORDLY_TOKEN: ${RECORDLY_TOKEN:-}
-      X_BEARER_TOKEN: ${X_BEARER_TOKEN:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      RECORDLY_MODEL: ${RECORDLY_MODEL:-claude-opus-5-5}
-      RECORDLY_EFFORT: ${RECORDLY_EFFORT:-high}
-      RECORDLY_SCHEDULE: ${RECORDLY_SCHEDULE:-}
-      RECORDLY_MAX_RUNS_PER_DAY: ${RECORDLY_MAX_RUNS_PER_DAY:-2}
       TZ: Europe/London
     volumes:
       - recordly-studio-data:/data

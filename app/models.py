@@ -43,8 +43,8 @@ class Run(BaseModel):
     log: list[str] = []
     pack_date: Optional[str] = None
     error: Optional[str] = None
-    trigger: Literal["manual", "schedule"] = "manual"
-    usage: dict[str, int] = {}
+    trigger: str = "claude-code"
+    approved: list[int] = []
 
 
 # ---- Research output (what Claude submits) ----
@@ -68,8 +68,10 @@ class Story(BaseModel):
 
 
 class StoryList(BaseModel):
-    stories: list[Story]
+    request: RunRequest = RunRequest()
+    stories: list[Story] = Field(min_length=1)
     skipped: list[str] = Field([], description="Stories considered and skipped, each with the reason")
+    notes: str = ""
 
 
 # ---- Script output ----
@@ -81,9 +83,14 @@ class ScriptBeat(BaseModel):
 
 
 class VideoScript(BaseModel):
+    number: int = 0
     hook: str
     opener: Literal["BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!"]
     beats: list[ScriptBeat]
     caption: str
     link: str = ""
     cta: str = ""
+
+
+class ScriptSet(BaseModel):
+    videos: list[VideoScript] = Field(min_length=1)

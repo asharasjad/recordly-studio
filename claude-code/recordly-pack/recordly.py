@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Talks to Recordly Studio for the /recordly-pack Claude Code command.
+
+Standard library only (the host has plain Python 3). The token is read from a file the owner
+creates (default ~/.config/recordly/token, mode 600). It is never printed.
+
+  recordly.py status                    is the server up?
+  recordly.py history                   stories already covered (avoid repeats)
+  recordly.py stories FILE [--date D]   send stories; prints the run id
+  recordly.py wait RUN_ID               wait for you to approve stories on the phone
+  recordly.py check FILE                rule-check scripts without sending them
+  recordly.py scripts RUN_ID FILE       send scripts; waits for screenshots
+  recordly.py log RUN_ID MESSAGE        show a progress line on the phone
+  recordly.py fail RUN_ID MESSAGE       mark the run as stopped
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+URL = os.environ.get("RECORDLY_URL", "http://127.0.0.1:18807").rstrip("/")
+TOKEN_FILE = Path(os.environ.get("RECORDLY_TOKEN_FILE", "~/.config/recordly/token")).expanduser()
+
+
+def token() -> str:
+    try:
+        t = TOKEN_FILE.read_text().strip()
+    except FileNotFoundError:
+        sys.exit(f"No token file at {TOKEN_FILE}. Ask the owner to create it (see the README).")
+    if not t:
+        sys.exit(f"Token file {TOKEN_FILE} is empty.")
+    return t
+
+
+def call(method: str, path: str, body=None, auth: bool = True):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if auth:
+        req.add_header("Authorization", "Bearer " + token())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:2000]
+        sys.exit(f"Server said {e.code}: {detail}")
+    except urllib.error.URLError as e:
+        sys.exit(f"Can't reach Recordly Studio at {URL}: {e.reason}")
+
+
+def load(path: str):
+    try:
+        return json.loads(Path(path).read_text())
+    except json.JSONDecodeError as e:
+        sys.exit(f"{path} is not valid JSON: {e}")
+
+
+def main(argv: list[str]) -> None:
+    if not argv:
+        sys.exit(__doc__)
+    cmd, args = argv[0], argv[1:]
+
+    if cmd == "status":
+        print(json.dumps(call("GET", "/health", auth=False)))
+        call("GET", "/api/packs")  # proves the token works
+        print("Token OK.")
+
+    elif cmd == "history":
+        for h in call("GET", "/api/history"):
+            print(f"{h.get('date')}: {h.get('title')}")
+
+    elif cmd == "stories":
+        date = args[args.index("--date") + 1] if "--date" in args else None
+        run = call("POST", "/api/cc/stories" + (f"?date={date}" if date else ""), load(args[0]))
+        pack = call("GET", f"/api/packs/{run['pack_date']}")
+        print(f"RUN_ID={run['id']}  date={run['pack_date']}")
+        for v in pack["videos"]:
+            print(f"  {v['number']}. [{v['category']}] {v['title']}")
+        print("Now ask the owner to review the stories in the Recordly app, then run: wait " + run["id"])
+
+    elif cmd == "wait":
+        run_id, deadline = args[0], time.time() + 540
+        while time.time() < deadline:
+            run = call("GET", f"/api/runs/{run_id}")
+            if run["phase"] != "storyReview":
+                break
+            time.sleep(10)
+        else:
+            print("STILL_WAITING: the owner has not reviewed the stories yet. Run wait again.")
+            sys.exit(2)
+        if run["phase"] != "scripting":
+            sys.exit(f"Run is now '{run['phase']}', not waiting for scripts. {run.get('error') or ''}")
+        pack = call("GET", f"/api/packs/{run['pack_date']}")
+        keep = [v for v in pack["videos"] if v.get("approved", True)]
+        print(f"APPROVED {len(keep)} stories. Write scripts for these numbers (use them as 'number'):")
+        for v in keep:
+            r = v.get("research", {})
+            print(json.dumps({"number": v["number"], "category": v["category"], "title": v["title"],
+                              "hook": v["hook"], "flags": v.get("status_flags"), "link": v.get("link"),
+                              "summary": r.get("summary"), "caveats": r.get("caveats"),
+                              "sources": r.get("sources")}, ensure_ascii=False))
+
+    elif cmd == "check":
+        res = call("POST", "/api/cc/check", load(args[0]))
+        print("ALL SCRIPTS PASS" if res["ok"] else "PROBLEMS:")
+        for n, probs in res["problems"].items():
+            if probs:
+                print(f"  #{n}: " + "; ".join(probs))
+        sys.exit(0 if res["ok"] else 1)
+
+    elif cmd == "scripts":
+        run_id = args[0]
+        call("POST", f"/api/cc/runs/{run_id}/scripts", load(args[1]))
+        print("Scripts sent. Taking screenshots…")
+        deadline = time.time() + 540
+        while time.time() < deadline:
+            run = call("GET", f"/api/runs/{run_id}")
+            if run["phase"] != "capturing":
+                break
+            time.sleep(8)
+        print(f"Phase: {run['phase']}. {run['step']}")
+        for line in run["log"][-6:]:
+            print("  " + line)
+        sys.exit(0 if run["phase"] in ("finalReview", "capturing") else 1)
+
+    elif cmd in ("log", "fail"):
+        key = "message" if cmd == "log" else "error"
+        call("POST", f"/api/cc/runs/{args[0]}/{cmd}", {key: " ".join(args[1:])})
+        print("OK")
+
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

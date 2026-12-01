@@ -1,44 +1,36 @@
-"""Recordly Studio HTTP API (the endpoints the iPhone app calls).
+"""Recordly Studio HTTP API.
 
-Private by design: listen on 127.0.0.1 in the container's published port, reached only
-through Tailscale. Every /api route except /api/health needs `Authorization: Bearer <RECORDLY_TOKEN>`.
+Two callers, one token (`Authorization: Bearer <RECORDLY_TOKEN>`, every route except /health):
+  * the iPhone app: lists runs, reviews stories and packs, downloads images, edits scripts;
+  * Claude Code on the host (via claude-code/recordly-pack/recordly.py): posts stories and scripts.
+
+Private by design: published on 127.0.0.1 only and reached through Tailscale.
 """
 from __future__ import annotations
 
 import hmac
 
-from contextlib import asynccontextmanager
-
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import markdown, sources
+from . import markdown
 from .config import VERSION, Config
-from .models import RunRequest
+from .models import RunRequest, ScriptSet, StoryList
 from .pipeline import Busy, Pipeline
-from .scheduler import TIME_RE, Scheduler
 from .store import Store
 
+START_HINT = ("New packs are made by Claude Code on your server. In the Studio tab tap "
+              "\"Copy command\", then paste it into your Claude Code session.")
 
-def create_app(cfg: Config | None = None, agent_factory=None, shooter_factory=None, start_scheduler: bool = True) -> FastAPI:
+
+def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     cfg = cfg or Config.from_env()
     store = Store(cfg.data_dir)
-    if agent_factory is None:
-        from .agent import ClaudeAgent
-        agent_factory = ClaudeAgent
     kwargs = {"shooter_factory": shooter_factory} if shooter_factory else {}
-    pipeline = Pipeline(cfg, store, agent_factory, **kwargs)
-    scheduler = Scheduler(cfg, store, pipeline)
+    pipeline = Pipeline(cfg, store, **kwargs)
 
-    @asynccontextmanager
-    async def lifespan(_app):
-        if start_scheduler:
-            scheduler.start()
-        yield
-        scheduler.stop()
-
-    app = FastAPI(title="Recordly Studio", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.pipeline, app.state.store, app.state.scheduler = pipeline, store, scheduler
+    app = FastAPI(title="Recordly Studio", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.pipeline, app.state.store = pipeline, store
 
     def auth(authorization: str = Header("")) -> None:
         if not cfg.app_token:
@@ -47,54 +39,88 @@ def create_app(cfg: Config | None = None, agent_factory=None, shooter_factory=No
         if not hmac.compare_digest(given.encode(), cfg.app_token.encode()):
             raise HTTPException(401, "Wrong or missing token.")
 
-    def run_json(run) -> dict:
-        return run.model_dump()
+    def run_or_404(run_id: str):
+        run = store.get_run(run_id)
+        if not run:
+            raise HTTPException(404, "No such run.")
+        return run
 
     @app.get("/health")
     @app.get("/api/health")
     def health():
-        return {"version": VERSION, "claude": cfg.anthropic_configured, "token_set": bool(cfg.app_token),
-                "sources": {**sources.enabled(cfg), "web": True}, "busy": pipeline.busy()}
+        return {"version": VERSION, "mode": "claude-code", "token_set": bool(cfg.app_token), "busy": pipeline.busy()}
 
+    # ---------- runs (phone) ----------
     @app.get("/api/runs", dependencies=[Depends(auth)])
     def list_runs():
-        return [run_json(r) for r in store.runs()[:50]]
+        return [r.model_dump() for r in store.runs()[:50]]
 
     @app.post("/api/runs", dependencies=[Depends(auth)])
-    def start_run(req: RunRequest):
-        try:
-            return run_json(pipeline.start_run(req))
-        except Busy as e:
-            raise HTTPException(409, str(e))
-        except (RuntimeError, ValueError) as e:
-            raise HTTPException(400, str(e))
+    def start_run(_req: RunRequest):
+        raise HTTPException(400, START_HINT)
 
     @app.get("/api/runs/{run_id}", dependencies=[Depends(auth)])
     def get_run(run_id: str):
-        run = store.get_run(run_id)
-        if not run:
-            raise HTTPException(404, "No such run.")
-        return run_json(run)
+        return run_or_404(run_id).model_dump()
 
     @app.post("/api/runs/{run_id}/approve-stories", dependencies=[Depends(auth)])
     def approve_stories(run_id: str, body: dict = Body(...)):
-        approved = [int(n) for n in body.get("approved", [])]
+        try:
+            approved = [int(n) for n in body.get("approved", [])]
+        except (TypeError, ValueError):
+            raise HTTPException(400, "approved must be a list of story numbers.")
         if not approved:
             raise HTTPException(400, "Keep at least one story.")
         try:
-            return run_json(pipeline.approve_stories(run_id, approved))
-        except Busy as e:
-            raise HTTPException(409, str(e))
+            return pipeline.approve_stories(run_id, approved).model_dump()
         except ValueError as e:
             raise HTTPException(400, str(e))
 
     @app.post("/api/runs/{run_id}/approve-pack", dependencies=[Depends(auth)])
     def approve_pack(run_id: str):
         try:
-            return run_json(pipeline.approve_pack(run_id))
+            return pipeline.approve_pack(run_id).model_dump()
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    # ---------- Claude Code ----------
+    @app.post("/api/cc/stories", dependencies=[Depends(auth)])
+    def cc_stories(data: StoryList, date: str | None = None):
+        try:
+            return pipeline.submit_stories(data, date).model_dump()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/check", dependencies=[Depends(auth)])
+    def cc_check(scripts: ScriptSet):
+        problems = pipeline.check_scripts(scripts)
+        return {"ok": not any(problems.values()), "problems": {str(k): v for k, v in problems.items()}}
+
+    @app.post("/api/cc/runs/{run_id}/scripts", dependencies=[Depends(auth)])
+    def cc_scripts(run_id: str, scripts: ScriptSet):
+        run_or_404(run_id)
+        try:
+            return pipeline.submit_scripts(run_id, scripts).model_dump()
+        except Busy as e:
+            raise HTTPException(409, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/runs/{run_id}/log", dependencies=[Depends(auth)])
+    def cc_log(run_id: str, body: dict = Body(...)):
+        run_or_404(run_id)
+        return pipeline.log_line(run_id, str(body.get("message", ""))).model_dump()
+
+    @app.post("/api/cc/runs/{run_id}/fail", dependencies=[Depends(auth)])
+    def cc_fail(run_id: str, body: dict = Body(...)):
+        run_or_404(run_id)
+        return pipeline.fail(run_id, str(body.get("error", "Stopped"))).model_dump()
+
+    @app.get("/api/history", dependencies=[Depends(auth)])
+    def history():
+        return store.history()[-300:]
+
+    # ---------- packs ----------
     @app.get("/api/packs", dependencies=[Depends(auth)])
     def list_packs():
         return store.list_packs()
@@ -111,7 +137,7 @@ def create_app(cfg: Config | None = None, agent_factory=None, shooter_factory=No
         current = store.pack(date)
         if not current or pack.get("date") != date or not isinstance(pack.get("videos"), list):
             raise HTTPException(400, "Pack date mismatch or no such pack.")
-        # Keep server-side research notes and image paths; take the phone's text edits.
+        # Take the phone's text edits but keep the server's research notes.
         by_n = {v["number"]: v for v in current["videos"]}
         for v in pack["videos"]:
             old = by_n.get(v.get("number"), {})
@@ -137,28 +163,9 @@ def create_app(cfg: Config | None = None, agent_factory=None, shooter_factory=No
             pipeline.recapture(date, int(body["video"]), int(body["beat"]))
         except Busy as e:
             raise HTTPException(409, str(e))
-        except (KeyError, StopIteration, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError):
             raise HTTPException(400, "Unknown video or beat.")
         return {"ok": True}
-
-    @app.get("/api/settings", dependencies=[Depends(auth)])
-    def get_settings():
-        return {**store.settings(cfg.default_schedule), "timezone": cfg.timezone,
-                "max_runs_per_day": cfg.max_runs_per_day}
-
-    @app.put("/api/settings", dependencies=[Depends(auth)])
-    def put_settings(body: dict = Body(...)):
-        s = store.settings(cfg.default_schedule)
-        if "schedule_times" in body:
-            times = [str(t).strip() for t in body["schedule_times"]]
-            bad = [t for t in times if not TIME_RE.match(t)]
-            if bad:
-                raise HTTPException(400, f"Times must be HH:MM (24h): {bad}")
-            s["schedule_times"] = sorted(set(times))
-        if "default_request" in body:
-            s["default_request"] = RunRequest.model_validate(body["default_request"]).model_dump()
-        store.save_settings(s)
-        return s
 
     @app.post("/api/drive/upload", dependencies=[Depends(auth)])
     def drive_upload():
@@ -167,14 +174,11 @@ def create_app(cfg: Config | None = None, agent_factory=None, shooter_factory=No
     return app
 
 
-app = None
+_app = None
 
 
 def get_app() -> FastAPI:
-    global app
-    if app is None:
-        app = create_app()
-    return app
-
-
-__all__ = ["create_app", "get_app"]
+    global _app
+    if _app is None:
+        _app = create_app()
+    return _app

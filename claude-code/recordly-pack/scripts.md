@@ -1,3 +1,5 @@
+# Script rules
+
 You write scripts for a daily short-form AI and tech news channel. Each script is read to camera in about 35 to 45 seconds, in four beats. Behind the presenter, each beat shows a screenshot of the page in that beat's link, so the link must be the page that best shows what the beat says.
 
 ## Shape
@@ -25,3 +27,15 @@ If the story has a GitHub or Hugging Face link, set `link` to it, and end beat 4
 `Comment "KEYWORD" and I'll send you the repo.` for a GitHub link, or
 `Comment "KEYWORD" and I'll send you the link to the model.` for a Hugging Face link.
 KEYWORD is one short capitalised word that fits the story (no digits). Copy that exact sentence into `cta`, and end the caption with it too. Otherwise leave `link` and `cta` empty.
+
+## Output
+
+Write one JSON file with every approved story and send it with `recordly.py scripts RUN_ID FILE` (check it first with `recordly.py check FILE`):
+
+```json
+{"videos": [{"number": 1, "hook": "...", "opener": "BREAKING",
+             "beats": [{"say": "...", "source_label": "...", "source_url": "https://..."}],
+             "caption": "...", "link": "", "cta": ""}]}
+```
+
+`number` is the story number printed by `recordly.py wait`.

@@ -18,7 +18,6 @@ RUN pip install -r requirements.txt \
  && mkdir -p /data && chown 10001:10001 /data
 
 COPY app ./app
-COPY playbook ./playbook
 
 USER 10001
 EXPOSE 8080
