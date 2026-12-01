@@ -1,0 +1,89 @@
+"""Data shapes. pack.json and run JSON match what the Recordly iOS app decodes
+(snake_case keys; the app converts them)."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+Phase = Literal["queued", "researching", "storyReview", "scripting", "capturing",
+                "finalReview", "ready", "failed"]
+
+
+class RunRequest(BaseModel):
+    top: int = Field(5, ge=0, le=12)
+    hacks: int = Field(7, ge=0, le=12)
+    repos: int = Field(7, ge=0, le=12)
+    models: int = Field(0, ge=0, le=12)
+    workstation: int = Field(5, ge=0, le=12)
+    focus: str = Field("", max_length=300)
+
+    @property
+    def total(self) -> int:
+        return self.top + self.hacks + self.repos + self.models + self.workstation
+
+    def split(self) -> dict[str, int]:
+        return {"top": self.top, "hack": self.hacks, "repo": self.repos,
+                "model": self.models, "workstation": self.workstation}
+
+
+def now_iso() -> str:
+    # Whole seconds with a Z: Swift's .iso8601 decoder rejects fractional seconds.
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Run(BaseModel):
+    id: str
+    started_at: str
+    request: RunRequest
+    phase: Phase = "queued"
+    progress: float = 0.0
+    step: str = "Queued"
+    log: list[str] = []
+    pack_date: Optional[str] = None
+    error: Optional[str] = None
+    trigger: Literal["manual", "schedule"] = "manual"
+    usage: dict[str, int] = {}
+
+
+# ---- Research output (what Claude submits) ----
+
+class StorySource(BaseModel):
+    label: str
+    url: str
+
+
+class Story(BaseModel):
+    category: Literal["top", "hack", "repo", "model", "workstation"]
+    title: str = Field(description="Short headline, plain English")
+    hook: str = Field(description="One-line on-screen hook in capitals")
+    summary: str = Field(description="What happened, 3-6 sentences, facts only")
+    traction: str = Field(description="Where it is trending and how much, e.g. '2.6K likes / 433K views on X'")
+    caveats: str = Field(description="What is unverified, disputed or old")
+    flags: list[Literal["THIN", "UNVERIFIED", "UNCONFIRMED", "RESURFACING"]] = []
+    follow_up_of: str = ""
+    sources: list[StorySource] = Field(description="2-5 links, best first")
+    repo_or_model_url: str = Field("", description="GitHub or Hugging Face URL if the story has one, else empty")
+
+
+class StoryList(BaseModel):
+    stories: list[Story]
+    skipped: list[str] = Field([], description="Stories considered and skipped, each with the reason")
+
+
+# ---- Script output ----
+
+class ScriptBeat(BaseModel):
+    say: str
+    source_label: str
+    source_url: str
+
+
+class VideoScript(BaseModel):
+    hook: str
+    opener: Literal["BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!"]
+    beats: list[ScriptBeat]
+    caption: str
+    link: str = ""
+    cta: str = ""

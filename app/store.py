@@ -1,0 +1,104 @@
+"""Everything lives under the data volume:
+
+  /data/runs.json                     run records
+  /data/history.json                  stories already covered (for no-repeat research)
+  /data/settings.json                 schedule and default split (editable from the phone)
+  /data/packs/<date>/pack.json        the Day Pack the phone downloads
+  /data/packs/<date>/images/*.jpg     beat screenshots
+  /data/packs/<date>/news.md, scripts.md, list.md, captions.txt
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from pathlib import Path
+
+from .models import Run
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class Store:
+    def __init__(self, root: Path):
+        self.root = root
+        self.packs = root / "packs"
+        self.packs.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    # -- json helpers --
+    def _read(self, name: str, default):
+        p = self.root / name
+        try:
+            return json.loads(p.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return default
+
+    def _write(self, path: Path, data) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+        os.replace(tmp, path)
+
+    # -- runs --
+    def runs(self) -> list[Run]:
+        with self.lock:
+            return [Run.model_validate(r) for r in self._read("runs.json", [])]
+
+    def get_run(self, run_id: str) -> Run | None:
+        return next((r for r in self.runs() if r.id == run_id), None)
+
+    def save_run(self, run: Run) -> None:
+        with self.lock:
+            runs = [r for r in self.runs() if r.id != run.id]
+            runs.insert(0, run)
+            self._write(self.root / "runs.json", [r.model_dump() for r in runs[:200]])
+
+    # -- settings --
+    def settings(self, default_schedule: str) -> dict:
+        s = self._read("settings.json", {})
+        s.setdefault("schedule_times", [t for t in default_schedule.split(",") if t.strip()])
+        s.setdefault("default_request", {})
+        return s
+
+    def save_settings(self, s: dict) -> None:
+        with self.lock:
+            self._write(self.root / "settings.json", s)
+
+    # -- history --
+    def history(self) -> list[dict]:
+        return self._read("history.json", [])
+
+    def add_history(self, date: str, items: list[dict]) -> None:
+        with self.lock:
+            h = [x for x in self.history() if x.get("date") != date]
+            h.extend({"date": date, **i} for i in items)
+            self._write(self.root / "history.json", h[-2000:])
+
+    # -- packs --
+    def pack_dir(self, date: str) -> Path:
+        if not DATE_RE.match(date):
+            raise ValueError("bad date")
+        return self.packs / date
+
+    def pack(self, date: str) -> dict | None:
+        try:
+            return json.loads((self.pack_dir(date) / "pack.json").read_text())
+        except (FileNotFoundError, json.JSONDecodeError, ValueError):
+            return None
+
+    def save_pack(self, pack: dict) -> None:
+        with self.lock:
+            self._write(self.pack_dir(pack["date"]) / "pack.json", pack)
+
+    def pack_file(self, date: str, rel: str) -> Path | None:
+        """Resolve a file inside a pack, refusing anything outside it."""
+        base = self.pack_dir(date).resolve()
+        p = (base / rel).resolve()
+        if base not in p.parents or not p.is_file():
+            return None
+        return p
+
+    def list_packs(self) -> list[str]:
+        return sorted((d.name for d in self.packs.iterdir() if (d / "pack.json").exists()), reverse=True)
