@@ -17,7 +17,10 @@ Priorities, in order: traction (what people are actually sharing in the last 24 
 
 ## How to research
 
-- Start broad: search the web for today's AI, security and open-source news, including what people are sharing on X. Use the GitHub API (`gh api`) and the Hugging Face API (`https://huggingface.co/api/models?sort=trendingScore`) for repos and models. Then check each candidate.
+- **Start on X.** It is the best signal for what people are sharing right now. Run `recordly.py x "QUERY"` (top posts) or `recordly.py x "QUERY" --latest` (newest) for each category, for example `AI breach OR hacked`, `github repo`, `open source AI model`, `local LLM`, `"just released" AI`. Use X search operators such as `min_faves:500` and `since:YYYY-MM-DD` to find what is big in the last day or two. You get up to 15 searches per job, so make each one count. Each post comes with its likes, reposts and views: use them for traction.
+- If it prints `X_LOGIN_EXPIRED` or `X_LOGIN_MISSING`, run `recordly.py log RUN_ID "X login expired: run the X login on your Mac again. Researching without X."` once and carry on without X.
+- Then search the web for today's AI, security and open-source news, and use the GitHub API (`gh api`) and the Hugging Face API (`https://huggingface.co/api/models?sort=trendingScore`) for repos and models. Then check each candidate.
+- An X post is a lead, not proof. Confirm each story from the post with the primary source or a credible outlet before you use it.
 - Every story needs at least two sources, and at least one must be a primary source or a credible outlet (the company's own post, the repo, the model card, a news site with its own reporting). One social post alone is not enough to report a claim as fact.
 - For repos and models, check GitHub (`gh repo view OWNER/REPO --json stargazerCount,createdAt,licenseInfo,description`) or the model page to confirm stars, creation date, license and what it really does.
 - Record traction honestly: likes and views on X when you have them, stars for repos, likes and downloads for models, or "covered by N outlets" for web stories. Never invent numbers.

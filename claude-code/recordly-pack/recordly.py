@@ -11,6 +11,7 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
   recordly.py wait RUN_ID               wait for you to approve stories on the phone
   recordly.py check FILE                rule-check scripts without sending them
   recordly.py scripts RUN_ID FILE       send scripts; waits for screenshots
+  recordly.py x "QUERY" [--latest]      search X (logged in as the owner's account); top posts, or newest
   recordly.py log RUN_ID MESSAGE        show a progress line on the phone
   recordly.py fail RUN_ID MESSAGE       mark the run as stopped
 """
@@ -60,6 +61,36 @@ def load(path: str):
         return json.loads(Path(path).read_text())
     except json.JSONDecodeError as e:
         sys.exit(f"{path} is not valid JSON: {e}")
+
+
+X_LIMIT = 15          # searches per job, so the account browses like a person
+X_GAP = (5, 11)       # seconds between searches
+
+
+def x_search(args: list[str]) -> None:
+    import random
+    import subprocess
+    if not args:
+        sys.exit('Usage: x "QUERY" [--latest]')
+    count_file = Path(".x-searches")   # one per job folder
+    used = int(count_file.read_text()) if count_file.exists() else 0
+    if used >= X_LIMIT:
+        sys.exit(f"X_LIMIT_REACHED: {X_LIMIT} X searches used for this job. Use web search for the rest.")
+    if used:
+        time.sleep(random.uniform(*X_GAP))
+    count_file.write_text(str(used + 1))
+    home = Path("~/.local/share/recordly-x").expanduser()
+    env = dict(os.environ, LD_LIBRARY_PATH=str(home / "libs/root/usr/lib/x86_64-linux-gnu"))
+    cmd = [str(home / "venv/bin/python"), str(Path(__file__).with_name("xsearch.py")), args[0]]
+    if "--latest" in args:
+        cmd.append("--latest")
+    try:
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        sys.exit("X search timed out. Try again or use web search.")
+    print((res.stdout or res.stderr[-800:]).strip())
+    print(f"({used + 1} of {X_LIMIT} X searches used)")
+    sys.exit(res.returncode)
 
 
 def main(argv: list[str]) -> None:
@@ -148,6 +179,9 @@ def main(argv: list[str]) -> None:
         for line in run["log"][-6:]:
             print("  " + line)
         sys.exit(0 if run["phase"] in ("finalReview", "capturing") else 1)
+
+    elif cmd == "x":
+        x_search(args)
 
     elif cmd in ("log", "fail"):
         key = "message" if cmd == "log" else "error"
