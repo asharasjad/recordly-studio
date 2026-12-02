@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Recordly runner: lets the Recordly app drive Claude Code on this server with no one at the keyboard.
+
+Polls Recordly Studio every few seconds (no AI involved while idle):
+  - the owner taps Find news      -> claims the run, starts `claude -p "/recordly-pack research …"`
+  - the owner approves stories    -> starts `claude -p "/recordly-pack scripts RUN_ID"`
+Each job is a fresh, headless Claude Code process on the owner's own subscription, limited to the
+tools the job needs. One job at a time. Standard library only.
+
+  runner.py            run forever (start it with start-runner.sh)
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import recordly  # noqa: E402  (the helper: call(), token handling)
+
+CLAUDE = os.environ.get("RECORDLY_CLAUDE", str(Path("~/.local/bin/claude").expanduser()))
+WORK = Path(os.environ.get("RECORDLY_WORK", "~/recordly-work")).expanduser()
+STATE = WORK / "handled.json"
+JOB_TIMEOUT = 75 * 60
+HELPER = f"python3 {HERE / 'recordly.py'}"
+# Read-only research tools plus the helper. File writes are limited to the job folder (acceptEdits).
+TOOLS = [
+    f"Bash({HELPER}:*)", "Bash(gh api:*)", "Bash(gh repo view:*)", "Bash(gh search:*)",
+    "Bash(curl -s https://huggingface.co/api/:*)", "Bash(curl -s 'https://huggingface.co/api/:*)",
+    "WebSearch", "WebFetch", "Read", "Glob", "Grep", "Skill",
+]
+
+
+def say(msg: str) -> None:
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def api(method: str, path: str, body=None):
+    """recordly.call exits on errors; the runner must survive them."""
+    try:
+        return recordly.call(method, path, body)
+    except SystemExit as e:
+        say(f"server: {e}")
+        return None
+
+
+def handled() -> set[str]:
+    try:
+        return set(json.loads(STATE.read_text()))
+    except (FileNotFoundError, ValueError):
+        return set()
+
+
+def mark(key: str) -> None:
+    done = handled() | {key}
+    STATE.write_text(json.dumps(sorted(done)[-500:]))
+
+
+def run_claude(run_id: str, prompt: str) -> None:
+    job = WORK / run_id
+    job.mkdir(parents=True, exist_ok=True)
+    say(f"{run_id}: starting Claude Code: {prompt}")
+    prompt += (f"\n\nYou are running unattended. Call the helper exactly as `{HELPER} …` (written out in full, "
+               f"not $H). Write your JSON files in the current directory.")
+    cmd = [CLAUDE, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", *TOOLS]
+    try:
+        with open(job / "claude.log", "a") as log:
+            res = subprocess.run(cmd, cwd=job, stdout=log, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, timeout=JOB_TIMEOUT)
+        ok = res.returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+    run = api("GET", f"/api/runs/{run_id}")
+    say(f"{run_id}: Claude Code finished (ok={ok}), run is {run and run['phase']}")
+    if not ok and run and run["phase"] in ("researching", "scripting"):
+        api("POST", f"/api/cc/runs/{run_id}/fail",
+            {"error": "Claude Code on the server stopped before finishing. Tap Find news to try again."})
+
+
+def tick() -> None:
+    run = api("POST", "/api/cc/next")
+    if run:
+        q = run["request"]
+        args = " ".join(f"{k}={q[k]}" for k in ("top", "hacks", "repos", "models", "workstation"))
+        if q.get("focus"):
+            args += f' focus="{q["focus"]}"'
+        run_claude(run["id"], f"/recordly-pack research {run['id']} {args}")
+        return
+    done = handled()
+    for r in api("GET", "/api/runs") or []:
+        key = f"scripts:{r['id']}"
+        if r["phase"] == "scripting" and key not in done:
+            mark(key)
+            run_claude(r["id"], f"/recordly-pack scripts {r['id']}")
+            return
+
+
+def main() -> None:
+    WORK.mkdir(parents=True, exist_ok=True)
+    say("Recordly runner started. Waiting for the app.")
+    while True:
+        try:
+            tick()
+        except Exception as e:  # keep going whatever happens
+            say(f"error: {e!r}")
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

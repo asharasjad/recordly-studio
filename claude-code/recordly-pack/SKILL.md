@@ -1,12 +1,22 @@
 ---
 name: recordly-pack
-description: Make today's Recordly Day Pack (trending AI and tech stories, four-beat video scripts, screenshots) and send it to the Recordly app. Use when the owner says /recordly-pack, /recordly-pack watch, "make today's pack", or pastes a command copied from the Recordly app.
-argument-hint: watch | top=5 hacks=7 repos=7 models=0 workstation=5 focus="..."
+description: Make today's Recordly Day Pack (trending AI and tech stories, four-beat video scripts, screenshots) and send it to the Recordly app. Use when the owner says /recordly-pack, /recordly-pack watch, "make today's pack", pastes a command copied from the Recordly app, or the Recordly runner calls it with research RUN_ID or scripts RUN_ID.
+argument-hint: research RUN_ID ARGS | scripts RUN_ID | watch | top=5 hacks=7 repos=7 models=0 workstation=5 focus="..."
 ---
 
 # Make a Recordly Day Pack
 
 Arguments: $ARGUMENTS (missing numbers default to top=5 hacks=7 repos=7 models=0 workstation=5).
+
+## Runner modes (started by the Recordly runner when the owner taps a button in the app)
+
+Nobody is watching this session, so never ask questions or wait for replies: do the job and finish.
+Write every file in the current directory (for example `./stories.json`), not `/tmp`.
+
+- **`research RUN_ID top=… hacks=… …`**: the owner tapped Find news. Do steps 1 to 4 below with those arguments, sending with `$H stories ./stories.json --run RUN_ID`. Then stop: the runner starts you again with `scripts` once the owner approves stories.
+- **`scripts RUN_ID`**: the owner approved stories. Run `$H wait RUN_ID` (it returns at once with the approved stories), then do steps 6 to 9 using `./scripts.json`.
+
+If something stops you for good, run `$H fail RUN_ID "reason"` so the phone shows it.
 
 ## Watch mode (`/recordly-pack watch`)
 
