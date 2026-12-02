@@ -19,10 +19,6 @@ from .models import RunRequest, ScriptSet, StoryList
 from .pipeline import Busy, Pipeline
 from .store import Store
 
-START_HINT = ("New packs are made by Claude Code on your server. In the Studio tab tap "
-              "\"Copy command\", then paste it into your Claude Code session.")
-
-
 def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     cfg = cfg or Config.from_env()
     store = Store(cfg.data_dir)
@@ -56,8 +52,10 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         return [r.model_dump() for r in store.runs()[:50]]
 
     @app.post("/api/runs", dependencies=[Depends(auth)])
-    def start_run(_req: RunRequest):
-        raise HTTPException(400, START_HINT)
+    def start_run(req: RunRequest):
+        if req.total == 0:
+            raise HTTPException(400, "Ask for at least one story.")
+        return pipeline.queue_run(req).model_dump()
 
     @app.get("/api/runs/{run_id}", dependencies=[Depends(auth)])
     def get_run(run_id: str):
@@ -85,11 +83,16 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
 
     # ---------- Claude Code ----------
     @app.post("/api/cc/stories", dependencies=[Depends(auth)])
-    def cc_stories(data: StoryList, date: str | None = None):
+    def cc_stories(data: StoryList, date: str | None = None, run_id: str | None = None):
         try:
-            return pipeline.submit_stories(data, date).model_dump()
+            return pipeline.submit_stories(data, date, run_id).model_dump()
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/next", dependencies=[Depends(auth)])
+    def cc_next():
+        run = pipeline.claim_next()
+        return run.model_dump() if run else None
 
     @app.post("/api/cc/check", dependencies=[Depends(auth)])
     def cc_check(scripts: ScriptSet):

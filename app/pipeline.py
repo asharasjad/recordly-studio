@@ -1,6 +1,8 @@
 """The run lifecycle. Claude Code (on the owner's subscription) does the thinking; this
 service stores, checks, screenshots and serves.
 
+  you tap "Find news" on the phone -> queued     (waits for the owner's Claude Code session)
+  Claude Code picks it up          -> researching
   Claude Code posts stories      -> storyReview   (you keep or drop stories on the phone)
   you approve on the phone       -> scripting     (Claude Code sees this and writes scripts)
   Claude Code posts scripts      -> capturing     (this service screenshots every beat)
@@ -79,8 +81,26 @@ class Pipeline:
             self._worker = threading.Thread(target=target, args=args, daemon=True)
             self._worker.start()
 
+    # ---------- queue (phone asks, Claude Code picks up) ----------
+    def queue_run(self, request) -> Run:
+        run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), request=request, phase="queued",
+                  progress=0.05, step="Waiting for Claude Code on your server to pick this up…", trigger="app")
+        self.store.save_run(run)
+        self.log_line(run.id, f"Requested {request.total} stories from the phone.", step=False)
+        return run
+
+    def claim_next(self) -> Run | None:
+        with self._lock:
+            queued = sorted((r for r in self.store.runs() if r.phase == "queued"), key=lambda r: r.started_at)
+            if not queued:
+                return None
+            run = self._update(queued[0], phase="researching", progress=0.15,
+                               step="Claude Code is researching today's news…")
+        self.log_line(run.id, "Claude Code picked this up.", step=False)
+        return run
+
     # ---------- Claude Code side ----------
-    def submit_stories(self, data: StoryList, date: str | None = None) -> Run:
+    def submit_stories(self, data: StoryList, date: str | None = None, run_id: str | None = None) -> Run:
         date = date or self._today()
         stories = sorted(data.stories, key=lambda s: CATEGORY_ORDER.index(s.category))
         pack = {
@@ -90,12 +110,18 @@ class Pipeline:
             "notes": data.notes,
             "videos": [self._story_video(i + 1, s) for i, s in enumerate(stories)],
         }
-        run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), request=data.request, pack_date=date,
-                  phase="storyReview", progress=0.4,
-                  step=f"{len(stories)} stories found. Review them on your phone.")
+        fields = dict(request=data.request, pack_date=date, phase="storyReview", progress=0.4, error=None,
+                      step=f"{len(stories)} stories found. Review them on your phone.")
+        existing = self.store.get_run(run_id) if run_id else None
+        if run_id and not existing:
+            raise ValueError("No such run.")
         self.store.save_pack(pack)
         markdown.write_all(pack, self.store.pack_dir(date))
-        self.store.save_run(run)
+        if existing:
+            run = self._update(existing, **fields)
+        else:
+            run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), **fields)
+            self.store.save_run(run)
         self.log_line(run.id, f"Claude Code found {len(stories)} stories.", step=False)
         return run
 

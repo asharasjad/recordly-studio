@@ -6,7 +6,8 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
 
   recordly.py status                    is the server up?
   recordly.py history                   stories already covered (avoid repeats)
-  recordly.py stories FILE [--date D]   send stories; prints the run id
+  recordly.py next                      wait for the owner to tap "Find news" in the app; claims it
+  recordly.py stories FILE [--run ID] [--date D]   send stories; prints the run id
   recordly.py wait RUN_ID               wait for you to approve stories on the phone
   recordly.py check FILE                rule-check scripts without sending them
   recordly.py scripts RUN_ID FILE       send scripts; waits for screenshots
@@ -75,9 +76,28 @@ def main(argv: list[str]) -> None:
         for h in call("GET", "/api/history"):
             print(f"{h.get('date')}: {h.get('title')}")
 
+    elif cmd == "next":
+        deadline = time.time() + 540
+        while time.time() < deadline:
+            run = call("POST", "/api/cc/next")
+            if run:
+                q = run["request"]
+                print(f"RUN_ID={run['id']}")
+                print(f"ARGS: top={q['top']} hacks={q['hacks']} repos={q['repos']} models={q['models']} "
+                      f"workstation={q['workstation']}" + (f' focus="{q["focus"]}"' if q.get("focus") else ""))
+                print(f"Research these, then send them with: stories FILE --run {run['id']}")
+                return
+            time.sleep(5)
+        print("NO_REQUEST_YET: nobody tapped Find news. Run next again.")
+        sys.exit(2)
+
     elif cmd == "stories":
-        date = args[args.index("--date") + 1] if "--date" in args else None
-        run = call("POST", "/api/cc/stories" + (f"?date={date}" if date else ""), load(args[0]))
+        query = []
+        if "--date" in args:
+            query.append("date=" + args[args.index("--date") + 1])
+        if "--run" in args:
+            query.append("run_id=" + args[args.index("--run") + 1])
+        run = call("POST", "/api/cc/stories" + ("?" + "&".join(query) if query else ""), load(args[0]))
         pack = call("GET", f"/api/packs/{run['pack_date']}")
         print(f"RUN_ID={run['id']}  date={run['pack_date']}")
         for v in pack["videos"]:

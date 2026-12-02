@@ -79,8 +79,20 @@ def test_health_is_open_and_api_needs_token(client):
     assert client.get("/api/health").json()["mode"] == "claude-code"
     assert client.get("/api/runs").status_code == 401
     assert client.get("/api/runs", headers={"Authorization": "Bearer nope"}).status_code == 401
-    r = client.post("/api/runs", json={"top": 1}, headers=H)
-    assert r.status_code == 400 and "Claude Code" in r.text
+    assert client.post("/api/runs", json={"top": 0, "hacks": 0, "repos": 0, "workstation": 0}, headers=H).status_code == 400
+
+
+def test_phone_button_queues_and_claude_code_claims(client):
+    assert client.post("/api/cc/next", headers=H).json() is None
+    run = client.post("/api/runs", json={"top": 1, "hacks": 1, "repos": 2, "workstation": 1}, headers=H).json()
+    assert run["phase"] == "queued" and run["trigger"] == "app"
+    claimed = client.post("/api/cc/next", headers=H).json()
+    assert claimed["id"] == run["id"] and claimed["phase"] == "researching"
+    assert client.post("/api/cc/next", headers=H).json() is None   # claimed once only
+    r = client.post(f"/api/cc/stories?date=2026-12-02&run_id={run['id']}",
+                    json=stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}), headers=H).json()
+    assert r["id"] == run["id"] and r["phase"] == "storyReview"
+    assert [x["id"] for x in client.get("/api/runs", headers=H).json()] == [run["id"]]
 
 
 def test_full_run(client):
