@@ -5,6 +5,13 @@ import re
 from dataclasses import dataclass, field
 
 BANNED_WORDS = re.compile(r"\b(likes?|views|viral|tweets?|retweets?|reposts?)\b", re.I)
+# Hype that replaces facts; the channel's energy comes from what happened, not these.
+HYPE = re.compile(r"\b(game ?changer|game ?changing|revolutionary|revolutioni[sz]e[sd]?|insane(ly)?|mind ?blowing|buckle up|let'?s dive in|you won'?t believe|in a world where)\b", re.I)
+# Words a punchy opening never starts with.
+FILLER_OPENER = re.compile(r"^\s*(so|okay|ok|hey|today|welcome|in today'?s)\b", re.I)
+YOU = re.compile(r"\b(you|your|you're|you'll|you've|yours)\b", re.I)
+FIRST_SENTENCE_MAX = 14
+HOOK_MAX = 60
 GH_HF = re.compile(r"https?://(www\.)?(github\.com|huggingface\.co)/", re.I)
 CTA_REPO = 'Comment "{kw}" and I\'ll send you the repo.'
 CTA_MODEL = 'Comment "{kw}" and I\'ll send you the link to the model.'
@@ -31,8 +38,8 @@ class RuleReport:
         return not self.problems
 
 
-def check(beats: list[dict], link: str = "", cta: str = "") -> RuleReport:
-    """beats: [{say, source_url}, ...]"""
+def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "") -> RuleReport:
+    """beats: [{say, source_url}, ...]; hook: the on-screen hook (checked when given)."""
     says = [b.get("say", "") for b in beats]
     joined = " ".join(says)
     words = len(joined.split())
@@ -59,6 +66,18 @@ def check(beats: list[dict], link: str = "", cta: str = "") -> RuleReport:
         problems.append(f"{links} different links (needs 2 to 3)")
     if not has_q:
         problems.append("beat 4 must contain one question")
+    first = split_sentences(says[0])[0] if says and says[0].strip() else ""
+    if len(first.split()) > FIRST_SENTENCE_MAX:
+        problems.append(f"beat 1's first sentence has {len(first.split())} words (max {FIRST_SENTENCE_MAX}): lead with the hook")
+    if FILLER_OPENER.match(first):
+        problems.append("beat 1 opens with a filler word (So, Okay, Hey, Today, Welcome): start on the news")
+    if joined.strip() and not YOU.search(joined):
+        problems.append('never talks to the viewer: say "you" or "your" at least once')
+    hype = sorted({m.group(0).lower() for m in HYPE.finditer(joined)})
+    if hype:
+        problems.append("hype words: " + ", ".join(hype) + " (use the concrete fact instead)")
+    if hook and len(hook) > HOOK_MAX:
+        problems.append(f"the on-screen hook is {len(hook)} characters (max {HOOK_MAX})")
     bad = sorted({m.group(0).lower() for m in BANNED_WORDS.finditer(joined)})
     if bad:
         problems.append("mentions " + ", ".join(bad) + " (never talk about posts, likes, views or going viral)")

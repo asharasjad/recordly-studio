@@ -60,7 +60,7 @@ def list_md(pack: dict) -> str:
         if v.get("link"):
             out += [f"**LINK:** {v['link']}", f"**CTA:** {v.get('cta', '')}"]
         out += [f"**CAPTION:** {v.get('caption', '')}"]
-        rep = check(v["beats"], v.get("link", ""), v.get("cta", ""))
+        rep = check(v["beats"], v.get("link", ""), v.get("cta", ""), v.get("hook", ""))
         if rep.problems:
             out += [f"**RULE CHECK:** {'; '.join(rep.problems)}"]
         out += [""]

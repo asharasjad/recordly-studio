@@ -139,7 +139,7 @@ class Pipeline:
 
     @staticmethod
     def check_scripts(scripts: ScriptSet) -> dict[int, list[str]]:
-        return {v.number: check([b.model_dump() for b in v.beats], v.link, v.cta).problems
+        return {v.number: check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook).problems
                 for v in scripts.videos}
 
     def submit_scripts(self, run_id: str, scripts: ScriptSet) -> Run:

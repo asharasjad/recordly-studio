@@ -14,7 +14,8 @@ TOKEN = "test-token-123"
 H = {"Authorization": f"Bearer {TOKEN}"}
 
 SAY = [
-    "A new open repo lets you run a full coding agent on a tiny board you can buy for pocket money.",
+    "A coding agent now runs on a board that costs pocket money. "
+    "It's a new open repo, and it runs the whole agent on that tiny board.",
     "It hooks into your phone over Bluetooth and taps through apps for you while you sit back and watch it work.",
     "The author says it was built in a weekend and the code is short enough to read over lunch today.",
     "People are already wiring it into home setups and swapping notes on what breaks first. "
@@ -168,3 +169,16 @@ def test_rules():
     probs = " ".join(check(bad, "https://github.com/a/b", "").problems)
     for word in ("digit", "dash", "viral"):
         assert word in probs.lower(), probs
+
+
+def test_punchy_voice_rules():
+    def beats(first: str):
+        return [{"say": s, "source_url": u} for s, u in zip([first, *SAY[1:]], ["https://a", "https://b", "https://a", "https://b"])]
+    ok = check(beats(SAY[0]), "https://github.com/a/b", 'Comment "BOARD" and I\'ll send you the repo.', "A $5 BOARD NOW RUNS A CODING AGENT")
+    assert ok.problems == [], ok.problems
+    long_open = " ".join(check(beats("So a brand new open repo now lets anyone run a full coding agent on a tiny cheap board. " + SAY[0]), "", "").problems)
+    assert "first sentence" in long_open and "filler" in long_open, long_open
+    hype = " ".join(check(beats("This insane repo is a game changer. " + SAY[0]), "", "", "X" * 61).problems)
+    assert "game changer" in hype and "insane" in hype and "hook is 61" in hype, hype
+    no_you = [{"say": "A board runs an agent. It is cheap and small and quick and neat and fun to use. Is it good?", "source_url": u} for u in ("https://a", "https://b", "https://a", "https://b")]
+    assert any("you" in p for p in check(no_you).problems)
