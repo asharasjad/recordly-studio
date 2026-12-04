@@ -182,3 +182,14 @@ def test_punchy_voice_rules():
     assert "game changer" in hype and "insane" in hype and "hook is 61" in hype, hype
     no_you = [{"say": "A board runs an agent. It is cheap and small and quick and neat and fun to use. Is it good?", "source_url": u} for u in ("https://a", "https://b", "https://a", "https://b")]
     assert any("you" in p for p in check(no_you).problems)
+
+
+def test_shortfall_names_short_categories():
+    from app.models import RunRequest, Story, StoryList, StorySource
+    from app.pipeline import Pipeline
+    story = dict(title="t", hook="H", summary="s", traction="X: no posts found", caveats="Broke 4 Dec.", sources=[StorySource(label="a", url="https://a")])
+    data = StoryList(request=RunRequest(top=1, hacks=0, repos=2, models=0, workstation=0),
+                     stories=[Story(category="top", **story), Story(category="repo", **story)])
+    assert Pipeline.shortfall(data) == ["repo 1 of 2"]
+    data.stories.append(Story(category="repo", **story))
+    assert Pipeline.shortfall(data) == []

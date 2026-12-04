@@ -123,7 +123,16 @@ class Pipeline:
             run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), **fields)
             self.store.save_run(run)
         self.log_line(run.id, f"Claude Code found {len(stories)} stories.", step=False)
+        short = self.shortfall(data)
+        if short:
+            self.log_line(run.id, "Fewer than asked for: " + ", ".join(short) + ".", step=False)
         return run
+
+    @staticmethod
+    def shortfall(data: StoryList) -> list[str]:
+        """Categories with fewer stories than the split asked for, e.g. ['repo 4 of 7']."""
+        got = {c: sum(1 for s in data.stories if s.category == c) for c in data.request.split()}
+        return [f"{c} {got[c]} of {want}" for c, want in data.request.split().items() if got[c] < want]
 
     @staticmethod
     def _story_video(number: int, s: Story) -> dict:

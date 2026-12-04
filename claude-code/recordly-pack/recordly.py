@@ -63,7 +63,7 @@ def load(path: str):
         sys.exit(f"{path} is not valid JSON: {e}")
 
 
-X_LIMIT = 15          # searches per job, so the account browses like a person
+X_LIMIT = 30          # searches per job, with pauses between them, so the account browses like a person
 X_GAP = (5, 11)       # seconds between searches
 
 
