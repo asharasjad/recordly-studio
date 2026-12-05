@@ -2,4 +2,5 @@ fastapi==0.165.0
 uvicorn==0.55.0
 playwright==1.65.2
 pydantic==2.14.4
+opentelemetry-api==1.45.3
 pillow==13.0.0

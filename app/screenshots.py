@@ -1,8 +1,11 @@
 """Phone-sized screenshots of each beat's page (1320 x 2868, 186 px top strip).
 
-Rules: never bypass paywalls and never hide page content; only click a cookie banner's
-reject / essential-only button. X posts are captured from their public embed page,
-which shows the post (with its images and username) and no replies.
+Rules: never bypass paywalls, logins or bot checks. Cookie banners are refused (reject or
+essential-only, in any language) and any banner left over is removed, since it is not page
+content. Pages load in US English. A page showing a bot check ("verify you are human"), an error,
+a cookie wall that won't go away, or a non-English page is not used: the beat falls back to the
+story's next source (its X post first). X posts are captured from their public embed page, which
+shows the post (with its images and username) and no replies, restyled to X's black theme.
 """
 from __future__ import annotations
 
@@ -18,18 +21,46 @@ WIDTH, HEIGHT, TOP = 1320, 2868, 186
 VIEW_W, VIEW_H, SCALE = 440, 894, 3
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")
-DECLINE = re.compile(r"^(reject all|reject|decline|decline all|do not consent|only necessary|necessary only|"
-                     r"essential cookies only|only essential cookies|reject non-essential|refuse all|deny all|"
-                     r"continue without accepting|no thanks)$", re.I)
+
+# Reject / essential-only buttons, in English and the languages a European server IP tends to get.
+DECLINE = re.compile(
+    r"^(reject all|reject|reject all cookies|decline|decline all|do not consent|i do not accept|only necessary|"
+    r"necessary only|necessary cookies only|use necessary cookies only|essential cookies only|only essential cookies|"
+    r"reject non-essential|reject optional cookies|refuse all|deny all|deny|continue without accepting|no thanks|"
+    r"avvisa alla|avvisa|neka alla|endast nödvändiga|alle ablehnen|ablehnen|nur notwendige|tout refuser|refuser tout|"
+    r"refuser|continuer sans accepter|rechazar todo|rechazar|rifiuta tutto|rifiuta|alles weigeren|weigeren|"
+    r"afvis alle|avvis alle|hylkää kaikki|odrzuć wszystkie|rejeitar tudo|recusar tudo)$", re.I)
+# Known consent-manager reject buttons.
+DECLINE_SELECTORS = ["#onetrust-reject-all-handler", "button.reject-all", "button[name=reject]",
+                     "#didomi-notice-disagree-button", ".didomi-continue-without-agreeing",
+                     "[data-testid=uc-deny-all-button]", "#CybotCookiebotDialogBodyButtonDecline",
+                     ".qc-cmp2-summary-buttons button[mode=secondary]", "button.sp_choice_type_REJECT_ALL",
+                     ".fc-cta-do-not-consent", "#truste-consent-required"]
+# Bot checks and error pages: never bypassed; the beat falls back to another source.
+BLOCKED = re.compile(
+    r"verify (that )?you are (a )?human|are you a robot|could not be verified|couldn.t be verified|"
+    r"checking (if the site connection is secure|your browser)|just a moment\.\.\.|attention required|"
+    r"access (is )?denied|request (was )?blocked|you have been blocked|unusual traffic|"
+    r"enable javascript and cookies|press (&|and) hold|pardon our interruption|security check|"
+    r"403 forbidden|404 not found|page not found|this page (could not|can.t) be found|site can.t be reached", re.I)
+# A cookie or consent box.
+CONSENT_WORDS = re.compile(
+    r"cookie|consent|gdpr|onetrust|didomi|sp_message|truste|qc-cmp|usercentrics|cookiebot|evidon|osano|iubenda|"
+    r"integritet|datenschutz|kakor|privacy (settings|choices|preferences)|we value your privacy|your privacy (is|matters)",
+    re.I)
 X_STATUS = re.compile(r"^https?://(www\.)?(x|twitter)\.com/[^/]+/status/(\d+)")
 
 Log = Callable[[str], None]
 
 
+class Blocked(Exception):
+    """The page can't be used as a screenshot (bot check, error, cookie wall, not English)."""
+
+
 def capture_url(url: str) -> str:
     m = X_STATUS.match(url)
     if m:
-        return f"https://platform.twitter.com/embed/Tweet.html?id={m.group(3)}&theme=dark&dnt=true"
+        return f"https://platform.twitter.com/embed/Tweet.html?id={m.group(3)}&theme=dark&dnt=true&lang=en"
     return url
 
 
@@ -37,7 +68,7 @@ def slug(text: str, n: int = 36) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:n] or "image"
 
 
-X_DARK = (21, 32, 43)
+X_BLACK = (0, 0, 0)  # X's "Lights out" theme, not the embed's dim blue
 
 
 def is_x(url: str) -> bool:
@@ -45,13 +76,13 @@ def is_x(url: str) -> bool:
 
 
 def compose_card(png: bytes) -> Image.Image:
-    """An X post card, scaled up and centred under the top strip on X's dark background."""
+    """An X post card, scaled up and centred under the top strip on X's black background."""
     card = Image.open(io.BytesIO(png)).convert("RGB")
     w = WIDTH - 80
     card = card.resize((w, round(card.height * w / card.width)), Image.LANCZOS)
     if card.height > HEIGHT - TOP - 80:
         card = card.crop((0, 0, w, HEIGHT - TOP - 80))
-    canvas = Image.new("RGB", (WIDTH, HEIGHT), X_DARK)
+    canvas = Image.new("RGB", (WIDTH, HEIGHT), X_BLACK)
     canvas.paste(card, (40, TOP + 60))
     return canvas
 
@@ -91,13 +122,100 @@ def save_jpeg(img: Image.Image, path: Path, taken: datetime) -> None:
 DECLINE_JS = """
 () => {
   const re = new RegExp(%s, 'i');
+  const sels = %s;
   let n = 0;
-  for (const b of document.querySelectorAll('button, a, [role=button]')) {
-    if (re.test((b.innerText || '').trim())) { try { b.click(); n++; } catch (e) {} }
+  for (const s of sels) { for (const b of document.querySelectorAll(s)) { try { b.click(); n++; } catch (e) {} } }
+  for (const b of document.querySelectorAll('button, a, [role=button], input[type=button], input[type=submit]')) {
+    const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
+    if (t.length < 50 && re.test(t)) { try { b.click(); n++; } catch (e) {} }
   }
   return n;
 }
-""" % repr(DECLINE.pattern)
+""" % (repr(DECLINE.pattern), repr(DECLINE_SELECTORS))
+
+# Removes cookie/consent overlays still showing (they are not page content), the dimmer behind
+# them, and the scroll lock they put on the page.
+UNBLOCK_JS = """
+() => {
+  const kw = new RegExp(%s, 'i');
+  let removed = 0;
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    if (!el.isConnected) continue;
+    const cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+    const sig = [el.id, typeof el.className === 'string' ? el.className : '', el.getAttribute('aria-label') || '',
+                 el.getAttribute('src') || '', (el.innerText || '').slice(0, 600)].join(' ');
+    if (kw.test(sig)) { el.remove(); removed++; continue; }
+    const r = el.getBoundingClientRect();
+    if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && (el.innerText || '').trim().length < 20) {
+      el.remove(); removed++;
+    }
+  }
+  for (const f of Array.from(document.querySelectorAll('iframe'))) {
+    if (kw.test((f.id || '') + ' ' + (f.src || '') + ' ' + (f.title || ''))) { f.remove(); removed++; }
+  }
+  for (const n of [document.documentElement, document.body]) {
+    if (!n) continue;
+    n.style.setProperty('overflow', 'auto', 'important');
+    if (getComputedStyle(n).position === 'fixed') n.style.setProperty('position', 'static', 'important');
+  }
+  return removed;
+}
+""" % repr(CONSENT_WORDS.pattern)
+
+# What is on screen: title, page language, visible text, and any big consent box still visible.
+INSPECT_JS = """
+() => {
+  const kw = new RegExp(%s, 'i');
+  const text = (document.body ? document.body.innerText : '') || '';
+  let consent = '';
+  for (const el of Array.from(document.querySelectorAll('body *'))) {
+    const cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height < innerWidth * innerHeight * 0.2) continue;
+    const t = (el.innerText || '').slice(0, 600);
+    if (kw.test(t)) { consent = t.slice(0, 120); break; }
+  }
+  return {title: document.title || '', lang: (document.documentElement.lang || '').toLowerCase(),
+          text: text.slice(0, 3000), length: text.length, consent};
+}
+""" % repr(CONSENT_WORDS.pattern)
+
+# Restyles the X embed from its dim blue to X's black theme.
+X_BLACK_JS = """
+() => {
+  const blue = ['rgb(21, 32, 43)', 'rgb(25, 39, 52)', 'rgb(30, 39, 50)', 'rgb(16, 23, 30)'];
+  const line = ['rgb(56, 68, 77)', 'rgb(66, 83, 100)', 'rgb(61, 84, 102)'];
+  for (const el of [document.documentElement, document.body, ...document.querySelectorAll('body *')]) {
+    const cs = getComputedStyle(el);
+    if (blue.includes(cs.backgroundColor)) el.style.setProperty('background-color', '#000', 'important');
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (line.includes(cs['border' + side + 'Color'])) {
+        el.style.setProperty('border-' + side.toLowerCase() + '-color', 'rgb(47, 51, 54)', 'important');
+      }
+    }
+  }
+  document.documentElement.style.background = '#000';
+  document.body.style.background = '#000';
+}
+"""
+
+
+def problem(info: dict) -> str | None:
+    """Why a loaded page can't be used, or None."""
+    title = info.get("title", "")
+    head = title + "\n" + info.get("text", "")[:1500]
+    if BLOCKED.search(title) or (info.get("length", 0) < 2500 and BLOCKED.search(head)):
+        return "bot check or error page"
+    if info.get("consent"):
+        return "cookie banner still showing"
+    lang = info.get("lang", "")
+    if lang and not lang.startswith("en"):
+        return f"page is not in English ({lang})"
+    if info.get("length", 0) < 80:
+        return "page is blank"
+    return None
 
 
 class Screenshotter:
@@ -110,7 +228,7 @@ class Screenshotter:
     def __enter__(self):
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(args=["--disable-dev-shm-usage", "--no-sandbox"])
+        self._browser = self._pw.chromium.launch(args=["--disable-dev-shm-usage", "--no-sandbox", "--lang=en-US"])
         return self
 
     def __exit__(self, *exc):
@@ -122,29 +240,49 @@ class Screenshotter:
                 self._pw.stop()
 
     def capture(self, url: str) -> bytes:
+        """A PNG of the page. Raises Blocked when the page can't be used."""
         ctx = self._browser.new_context(viewport={"width": VIEW_W, "height": VIEW_H}, device_scale_factor=SCALE,
                                         is_mobile=True, has_touch=True, user_agent=UA, color_scheme="dark",
-                                        locale="en-GB")
+                                        locale="en-US", timezone_id="America/New_York",
+                                        extra_http_headers={"Accept-Language": "en-US,en;q=0.9"})
         try:
             page = ctx.new_page()
-            page.goto(capture_url(url), wait_until="domcontentloaded", timeout=45000)
+            resp = page.goto(capture_url(url), wait_until="domcontentloaded", timeout=45000)
+            if resp is not None and resp.status >= 400:
+                raise Blocked(f"the site answered {resp.status}")
             try:
                 page.wait_for_load_state("networkidle", timeout=8000)
             except Exception:
                 pass
-            for _ in range(2):
-                try:
-                    page.evaluate(DECLINE_JS)
-                except Exception:
-                    pass
-                page.wait_for_timeout(1200)
+            for _ in range(3):
+                clicked = 0
+                for frame in list(page.frames):
+                    try:
+                        clicked += frame.evaluate(DECLINE_JS)
+                    except Exception:
+                        pass
+                page.wait_for_timeout(1500)
+                if not clicked:
+                    break
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=8000)
+            except Exception:
+                pass
             if is_x(url):
                 # The embed is a small card: wait for it (and its images), then shoot just the card.
-                page.evaluate("() => { document.documentElement.style.background = document.body.style.background = '#15202b'; }")
                 card = page.locator("article").first
-                card.wait_for(timeout=15000)
+                try:
+                    card.wait_for(timeout=15000)
+                except Exception:
+                    raise Blocked("the X post did not load (deleted or private?)")
+                page.evaluate(X_BLACK_JS)
                 page.wait_for_timeout(1500)
                 return card.screenshot(type="png")
+            page.evaluate(UNBLOCK_JS)
+            page.wait_for_timeout(400)
+            why = problem(page.evaluate(INSPECT_JS))
+            if why:
+                raise Blocked(why)
             page.evaluate("() => window.scrollTo(0, 0)")
             page.wait_for_timeout(500)
             return page.screenshot(type="png")
@@ -154,21 +292,44 @@ class Screenshotter:
 
 def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log: Log,
                   shooter_factory=Screenshotter) -> list[str]:
-    """items: [{order, video, beat, label, url}] in final order. Returns the saved file names."""
-    cache: dict[str, Image.Image] = {}
+    """items: [{order, video, beat, label, url, fallbacks?: [{url, label}]}] in final order.
+
+    Tries each beat's url, then its fallbacks, until one gives a usable screenshot. Sets on each
+    item: used_url / used_label (what was captured) and problem (why the first choice failed, or
+    why every source failed). Returns the saved file names.
+    """
+    cache: dict[str, Image.Image | Exception] = {}
     names: list[str] = []
     with shooter_factory() as shooter:
-        for it in items:
-            name = f"{it['order']:02d}-video{it['video']:02d}-beat{it['beat']}-{slug(it['label'])}.jpg"
-            url = it["url"]
+        def shot(url: str):
             if url not in cache:
                 try:
                     png = shooter.capture(url)
                     cache[url] = compose_card(png) if is_x(url) else compose(png)
                     log(f"Captured {url[:80]}")
-                except Exception as e:  # keep going; the phone shows a recapture button
-                    log(f"Capture failed for {url[:80]}: {str(e)[:120]}")
-                    cache[url] = placeholder(url, str(e))
-            save_jpeg(cache[url], images_dir / name, base_time + timedelta(minutes=it["order"]))
+                except Exception as e:  # Blocked or a load error: try the next source
+                    cache[url] = e
+                    log(f"Skipped {url[:80]}: {str(e)[:120]}")
+            return cache[url]
+
+        for it in items:
+            name = f"{it['order']:02d}-video{it['video']:02d}-beat{it['beat']}-{slug(it['label'])}.jpg"
+            tries = [{"url": it["url"], "label": it["label"]}] + [
+                f for f in it.get("fallbacks") or [] if f.get("url") and f["url"] != it["url"]]
+            first_problem, img = None, None
+            for t in tries:
+                got = shot(t["url"])
+                if isinstance(got, Exception):
+                    first_problem = first_problem or str(got)[:160]
+                    continue
+                img = got
+                it["used_url"], it["used_label"] = t["url"], t.get("label") or it["label"]
+                break
+            if img is None:
+                it["used_url"], it["used_label"] = it["url"], it["label"]
+                img = placeholder(it["url"], first_problem or "unknown error")
+                it["failed"] = True
+            it["problem"] = first_problem
+            save_jpeg(img, images_dir / name, base_time + timedelta(minutes=it["order"]))
             names.append(name)
     return names

@@ -45,6 +45,9 @@ class Run(BaseModel):
     error: Optional[str] = None
     trigger: str = "claude-code"
     approved: list[int] = []
+    # Screenshots are done and Claude Code is checking them; the phone gets the pack when it
+    # says they're fine, or at this time (epoch seconds) at the latest.
+    checking_until: Optional[float] = None
 
 
 # ---- Research output (what Claude submits) ----

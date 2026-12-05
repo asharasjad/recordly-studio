@@ -14,6 +14,7 @@ Only one screenshot job runs at a time (one container, one browser).
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 import uuid
 from datetime import datetime
@@ -26,6 +27,22 @@ from .rules import check
 from .store import Store
 
 CATEGORY_ORDER = ["top", "hack", "repo", "model", "workstation"]
+CHECK_MINUTES = 25   # how long Claude Code gets to check the screenshots before the phone gets them anyway
+
+
+def fallbacks(video: dict, beat: dict) -> list[dict]:
+    """Other pages a beat can show if its own can't be captured: the story's X posts first, then
+    its other sources and the links of its other beats."""
+    seen, out = {beat.get("source_url")}, []
+    cands = [{"url": s.get("url", ""), "label": s.get("label", "")}
+             for s in (video.get("research") or {}).get("sources") or []]
+    cands += [{"url": b.get("source_url", ""), "label": b.get("source_label", "")} for b in video.get("beats", [])]
+    cands.sort(key=lambda c: 0 if screenshots.is_x(c["url"]) else 1)
+    for c in cands:
+        if c["url"] and c["url"] not in seen:
+            seen.add(c["url"])
+            out.append(c)
+    return out
 
 
 class Busy(Exception):
@@ -47,9 +64,56 @@ class Pipeline:
 
     def _mark_interrupted(self) -> None:
         for r in self.store.runs():
-            if r.phase == "capturing":
+            if r.phase == "capturing" and r.checking_until:
+                r.phase, r.checking_until, r.progress = "finalReview", None, 0.9
+                r.step = "Scripts and screenshots are ready. Review them."
+                self.store.save_run(r)
+            elif r.phase == "capturing":
                 r.phase, r.error, r.step = "failed", "Interrupted by a server restart. Ask Claude Code to resend the scripts.", "Interrupted"
                 self.store.save_run(r)
+
+    def release_overdue(self) -> None:
+        """Hands the pack to the phone when Claude Code's screenshot check ran out of time."""
+        for r in self.store.runs():
+            if r.phase == "capturing" and r.checking_until and time.time() > r.checking_until:
+                self.release(r.id, note="Screenshot check timed out; sending what we have.")
+
+    def release(self, run_id: str, note: str = "Claude Code checked the screenshots.") -> Run:
+        """Screenshots are checked: the phone can review the pack."""
+        run = self.store.get_run(run_id)
+        if not run or run.phase != "capturing" or not run.checking_until:
+            raise ValueError("This run is not waiting for a screenshot check.")
+        self.log_line(run_id, note + " Review them on your phone.", step=False)
+        return self._update(run, phase="finalReview", progress=0.9, checking_until=None,
+                            step="Scripts and screenshots are ready. Review them.")
+
+    def swap(self, date: str, video: int, beat: int, url: str, label: str = "") -> dict:
+        """Points a beat at another page and captures it now. Returns what happened."""
+        if self.busy():
+            raise Busy("Screenshots are still being taken. Try again when they're done.")
+        pack = self.store.pack(date)
+        if not pack:
+            raise ValueError("No pack for that date.")
+        v = next((x for x in pack["videos"] if x["number"] == video), None)
+        b = next((x for x in (v or {}).get("beats", []) if x["n"] == beat), None)
+        if not b or not b.get("image"):
+            raise ValueError("Unknown video or beat.")
+        name = b["image"].split("/")[-1]
+        order = int(name.split("-")[0]) if name[:2].isdigit() else 1
+        it = {"order": order, "video": video, "beat": beat, "label": label or b.get("source_label", ""), "url": url}
+        with self._lock:
+            names = screenshots.capture_beats([it], self.store.pack_dir(date) / "images",
+                                              datetime.strptime(date, "%Y-%m-%d").replace(hour=9),
+                                              lambda m: None, self.shooter_factory)
+        if it.get("failed"):
+            return {"ok": False, "problem": it.get("problem") or "capture failed", "image": b["image"]}
+        old = self.store.pack_dir(date) / b["image"]
+        b.update({"source_url": url, "source_label": it["label"], "image": f"images/{names[0]}"})
+        if old.name != names[0] and old.exists():
+            old.unlink()
+        self.store.save_pack(pack)
+        markdown.write_all(pack, self.store.pack_dir(date))
+        return {"ok": True, "image": b["image"]}
 
     def busy(self) -> bool:
         return self._worker is not None and self._worker.is_alive()
@@ -244,23 +308,34 @@ class Pipeline:
             pack = self.store.pack(run.pack_date)
             chosen = [v for v in pack["videos"] if v.get("approved", True)]
             items, order = [], 0
+            refs = []
             for v in chosen:
                 for b in v["beats"]:
                     order += 1
                     items.append({"order": order, "video": v["number"], "beat": b["n"],
-                                  "label": b["source_label"], "url": b["source_url"], "ref": b})
+                                  "label": b["source_label"], "url": b["source_url"],
+                                  "fallbacks": fallbacks(v, b)})
+                    refs.append(b)
             base = datetime.strptime(run.pack_date, "%Y-%m-%d").replace(hour=9)
-            names = screenshots.capture_beats([{k: x[k] for k in x if k != "ref"} for x in items],
-                                              self.store.pack_dir(run.pack_date) / "images", base, log,
+            names = screenshots.capture_beats(items, self.store.pack_dir(run.pack_date) / "images", base, log,
                                               self.shooter_factory)
-            for it, name in zip(items, names):
-                it["ref"]["image"] = f"images/{name}"
+            swapped, failed = 0, 0
+            for it, b, name in zip(items, refs, names):
+                b["image"] = f"images/{name}"
+                if it.get("failed"):
+                    failed += 1
+                elif it["used_url"] != b["source_url"]:
+                    swapped += 1
+                    log(f"Video {it['video']} beat {it['beat']}: {it['problem']}, used {it['used_url'][:70]} instead.")
+                    b["source_url"], b["source_label"] = it["used_url"], it["used_label"]
             self.store.save_pack(pack)
             markdown.write_all(pack, self.store.pack_dir(pack["date"]))
             failing = sum(1 for v in chosen if v.get("rule_problems"))
-            log("Scripts and screenshots are ready. Review them on your phone."
-                + (f" {failing} script(s) still break a rule." if failing else ""))
-            self._update(run, phase="finalReview", progress=0.9)
+            log(f"Screenshots done ({swapped} swapped for a cleaner source, {failed} failed)."
+                + (f" {failing} script(s) still break a rule." if failing else "")
+                + " Claude Code is checking them.")
+            self._update(run, progress=0.86, checking_until=time.time() + CHECK_MINUTES * 60,
+                         step="Claude Code is checking every screenshot…")
         except Exception as e:
             log(f"Capture failed: {e}")
             traceback.print_exc()

@@ -36,6 +36,7 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
             raise HTTPException(401, "Wrong or missing token.")
 
     def run_or_404(run_id: str):
+        pipeline.release_overdue()
         run = store.get_run(run_id)
         if not run:
             raise HTTPException(404, "No such run.")
@@ -49,6 +50,7 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     # ---------- runs (phone) ----------
     @app.get("/api/runs", dependencies=[Depends(auth)])
     def list_runs():
+        pipeline.release_overdue()
         return [r.model_dump() for r in store.runs()[:50]]
 
     @app.post("/api/runs", dependencies=[Depends(auth)])
@@ -106,6 +108,25 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
             return pipeline.submit_scripts(run_id, scripts).model_dump()
         except Busy as e:
             raise HTTPException(409, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/runs/{run_id}/swap", dependencies=[Depends(auth)])
+    def cc_swap(run_id: str, body: dict = Body(...)):
+        run = run_or_404(run_id)
+        try:
+            return pipeline.swap(run.pack_date, int(body["video"]), int(body["beat"]),
+                                 str(body["url"]), str(body.get("label", "")))
+        except Busy as e:
+            raise HTTPException(409, str(e))
+        except (ValueError, KeyError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/runs/{run_id}/release", dependencies=[Depends(auth)])
+    def cc_release(run_id: str):
+        run_or_404(run_id)
+        try:
+            return pipeline.release(run_id).model_dump()
         except ValueError as e:
             raise HTTPException(400, str(e))
 

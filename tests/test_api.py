@@ -123,10 +123,28 @@ def test_full_run(client):
     r = client.post(f"/api/cc/runs/{run['id']}/scripts",
                     json={"videos": [script(1), script(3), script(5, "https://fail.example/x")]}, headers=H)
     assert r.status_code == 200, r.text
-    run = wait_phase(client, run["id"], "finalReview")
-    assert run["phase"] == "finalReview", run
+    end = time.time() + 20
+    while time.time() < end:
+        run = client.get(f"/api/runs/{run['id']}", headers=H).json()
+        if run.get("checking_until") or run["phase"] == "failed":
+            break
+        time.sleep(0.1)
+    # Screenshots are done; the phone waits while Claude Code checks them.
+    assert run["phase"] == "capturing" and run["checking_until"], run
     assert any("Writing scripts" in l for l in run["log"])
-    assert any("Capture failed for https://fail.example" in l for l in run["log"])
+    assert any("Skipped https://fail.example" in l for l in run["log"])
+    assert any("used https://example.com" in l for l in run["log"]), run["log"]
+
+    # Claude Code swaps a bad screenshot for another page, then releases the pack to the phone.
+    bad = client.post(f"/api/cc/runs/{run['id']}/swap", json={"video": 3, "beat": 2, "url": "https://fail.example/y"}, headers=H).json()
+    assert bad["ok"] is False and "boom" in bad["problem"]
+    good = client.post(f"/api/cc/runs/{run['id']}/swap",
+                       json={"video": 3, "beat": 2, "url": "https://x.com/someone/status/123", "label": "Someone on X"}, headers=H).json()
+    assert good["ok"] is True
+    beat = client.get(f"/api/packs/{date}", headers=H).json()["videos"][2]["beats"][1]
+    assert beat["source_url"] == "https://x.com/someone/status/123" and beat["image"] == good["image"]
+    run = client.post(f"/api/cc/runs/{run['id']}/release", headers=H).json()
+    assert run["phase"] == "finalReview" and run["checking_until"] is None
 
     pack = client.get(f"/api/packs/{date}", headers=H).json()
     kept = [v for v in pack["videos"] if v["approved"]]

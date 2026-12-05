@@ -11,6 +11,9 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
   recordly.py wait RUN_ID               wait for you to approve stories on the phone
   recordly.py check FILE                rule-check scripts without sending them
   recordly.py scripts RUN_ID FILE       send scripts; waits for screenshots
+  recordly.py shots RUN_ID [DIR]        when screenshots are done, download them all to DIR (./shots) to check
+  recordly.py swap RUN_ID V B URL [LABEL]  show another page in video V beat B (captures it now)
+  recordly.py release RUN_ID            screenshots checked: send the pack to the phone
   recordly.py x "QUERY" [--latest]      search X (logged in as the owner's account); top posts, or newest
   recordly.py log RUN_ID MESSAGE        show a progress line on the phone
   recordly.py fail RUN_ID MESSAGE       mark the run as stopped
@@ -39,7 +42,7 @@ def token() -> str:
     return t
 
 
-def call(method: str, path: str, body=None, auth: bool = True):
+def call(method: str, path: str, body=None, auth: bool = True, timeout: int = 60):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(URL + path, data=data, method=method)
     if data is not None:
@@ -47,13 +50,31 @@ def call(method: str, path: str, body=None, auth: bool = True):
     if auth:
         req.add_header("Authorization", "Bearer " + token())
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")[:2000]
         sys.exit(f"Server said {e.code}: {detail}")
     except urllib.error.URLError as e:
         sys.exit(f"Can't reach Recordly Studio at {URL}: {e.reason}")
+
+
+def download(path: str, dest: Path) -> None:
+    req = urllib.request.Request(URL + path, headers={"Authorization": "Bearer " + token()})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        dest.write_bytes(r.read())
+
+
+def wait_for_shots(run_id: str):
+    """Waits (up to nine minutes) until the screenshots are done and waiting to be checked."""
+    deadline = time.time() + 540
+    while time.time() < deadline:
+        run = call("GET", f"/api/runs/{run_id}")
+        if run["phase"] != "capturing" or run.get("checking_until"):
+            return run
+        time.sleep(8)
+    print("STILL_CAPTURING: screenshots are still being taken. Run shots again.")
+    sys.exit(2)
 
 
 def load(path: str):
@@ -168,17 +189,51 @@ def main(argv: list[str]) -> None:
     elif cmd == "scripts":
         run_id = args[0]
         call("POST", f"/api/cc/runs/{run_id}/scripts", load(args[1]))
-        print("Scripts sent. Taking screenshots…")
-        deadline = time.time() + 540
-        while time.time() < deadline:
-            run = call("GET", f"/api/runs/{run_id}")
-            if run["phase"] != "capturing":
-                break
-            time.sleep(8)
-        print(f"Phase: {run['phase']}. {run['step']}")
-        for line in run["log"][-6:]:
-            print("  " + line)
-        sys.exit(0 if run["phase"] in ("finalReview", "capturing") else 1)
+        print("Scripts sent. Taking screenshots (this takes a while). Next run: shots " + run_id)
+
+    elif cmd == "shots":
+        run_id = args[0]
+        folder = Path(args[1] if len(args) > 1 else "shots")
+        run = wait_for_shots(run_id)
+        if run["phase"] != "capturing":
+            sys.exit(f"Run is '{run['phase']}', not waiting for a screenshot check. {run.get('error') or ''}")
+        for line in run["log"]:
+            if "instead" in line or "Skipped" in line:
+                print("  log: " + line)
+        folder.mkdir(exist_ok=True)
+        pack = call("GET", f"/api/packs/{run['pack_date']}")
+        print(f"Screenshots are in {folder}/. Look at every one. Each line: video, beat, file, label, link.")
+        for v in pack["videos"]:
+            if not v.get("approved", True) or not v.get("beats"):
+                continue
+            print(f"\nVIDEO {v['number']}: {v['title']}")
+            for b in v["beats"]:
+                name = b["image"].split("/")[-1]
+                download(f"/api/packs/{run['pack_date']}/{b['image']}", folder / name)
+                print(f"  V{v['number']} B{b['n']}  {folder}/{name}  | {b.get('source_label')} | {b['source_url']}")
+            others = [s for s in (v.get("research") or {}).get("sources") or []
+                      if s.get("url") not in {b['source_url'] for b in v['beats']}]
+            for s in others:
+                print(f"  other source: {s.get('label')} | {s.get('url')}")
+        print(f"\nFix bad ones with: swap {run_id} V B URL \"LABEL\". When all are good: release {run_id}")
+
+    elif cmd == "swap":
+        run_id, video, beat, url = args[0], int(args[1]), int(args[2]), args[3]
+        label = " ".join(args[4:])
+        res = call("POST", f"/api/cc/runs/{run_id}/swap", {"video": video, "beat": beat, "url": url, "label": label},
+                   timeout=180)
+        if not res.get("ok"):
+            print(f"FAILED: {res.get('problem')}. Try another page.")
+            sys.exit(1)
+        run = call("GET", f"/api/runs/{run_id}")
+        folder = Path("shots"); folder.mkdir(exist_ok=True)
+        dest = folder / res["image"].split("/")[-1]
+        download(f"/api/packs/{run['pack_date']}/{res['image']}", dest)
+        print(f"OK: V{video} B{beat} now shows {url}. New image: {dest} (look at it).")
+
+    elif cmd == "release":
+        run = call("POST", f"/api/cc/runs/{args[0]}/release")
+        print(f"Released. Phase: {run['phase']}. The owner can review the pack on the phone now.")
 
     elif cmd == "x":
         x_search(args)
