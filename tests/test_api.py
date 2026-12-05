@@ -1,4 +1,5 @@
 """End to end through the HTTP API with a fake Claude and a fake browser (no network, no spend)."""
+import base64
 import io
 import time
 
@@ -143,6 +144,16 @@ def test_full_run(client):
     assert good["ok"] is True
     beat = client.get(f"/api/packs/{date}", headers=H).json()["videos"][2]["beats"][1]
     assert beat["source_url"] == "https://x.com/someone/status/123" and beat["image"] == good["image"]
+    # An X post shot in the logged-in X app arrives as a ready PNG.
+    buf = io.BytesIO(); Image.new("RGB", (1320, 2682), (0, 0, 0)).save(buf, "PNG")
+    up = client.post(f"/api/cc/runs/{run['id']}/swap", headers=H, json={
+        "video": 3, "beat": 3, "url": "https://x.com/other/status/456", "label": "Other on X",
+        "png_base64": base64.b64encode(buf.getvalue()).decode()}).json()
+    assert up["ok"] is True
+    beat = client.get(f"/api/packs/{date}", headers=H).json()["videos"][2]["beats"][2]
+    assert beat["source_url"] == "https://x.com/other/status/456" and beat["image"] == up["image"]
+    img = client.get(f"/api/packs/{date}/{up['image']}", headers=H)
+    assert Image.open(io.BytesIO(img.content)).size == (1320, 2868)
     run = client.post(f"/api/cc/runs/{run['id']}/release", headers=H).json()
     assert run["phase"] == "finalReview" and run["checking_until"] is None
 

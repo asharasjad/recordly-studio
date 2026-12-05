@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import markdown, screenshots
@@ -87,8 +87,9 @@ class Pipeline:
         return self._update(run, phase="finalReview", progress=0.9, checking_until=None,
                             step="Scripts and screenshots are ready. Review them.")
 
-    def swap(self, date: str, video: int, beat: int, url: str, label: str = "") -> dict:
-        """Points a beat at another page and captures it now. Returns what happened."""
+    def swap(self, date: str, video: int, beat: int, url: str, label: str = "", png: bytes | None = None) -> dict:
+        """Points a beat at another page and captures it now (or uses png, a phone-sized screenshot
+        taken elsewhere, such as an X post shot through the owner's logged-in X). Returns what happened."""
         if self.busy():
             raise Busy("Screenshots are still being taken. Try again when they're done.")
         pack = self.store.pack(date)
@@ -101,10 +102,16 @@ class Pipeline:
         name = b["image"].split("/")[-1]
         order = int(name.split("-")[0]) if name[:2].isdigit() else 1
         it = {"order": order, "video": video, "beat": beat, "label": label or b.get("source_label", ""), "url": url}
+        taken = datetime.strptime(date, "%Y-%m-%d").replace(hour=9)
         with self._lock:
-            names = screenshots.capture_beats([it], self.store.pack_dir(date) / "images",
-                                              datetime.strptime(date, "%Y-%m-%d").replace(hour=9),
-                                              lambda m: None, self.shooter_factory)
+            if png is not None:
+                name = f"{order:02d}-video{video:02d}-beat{beat}-{screenshots.slug(it['label'])}.jpg"
+                screenshots.save_jpeg(screenshots.compose(png), self.store.pack_dir(date) / "images" / name,
+                                      taken + timedelta(minutes=order))
+                names = [name]
+            else:
+                names = screenshots.capture_beats([it], self.store.pack_dir(date) / "images", taken,
+                                                  lambda m: None, self.shooter_factory)
         if it.get("failed"):
             return {"ok": False, "problem": it.get("problem") or "capture failed", "image": b["image"]}
         old = self.store.pack_dir(date) / b["image"]

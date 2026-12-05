@@ -20,8 +20,11 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -114,6 +117,37 @@ def x_search(args: list[str]) -> None:
     sys.exit(res.returncode)
 
 
+X_POST = re.compile(r"^https?://(www\.)?(x|twitter)\.com/[^/]+/status/\d+")
+
+
+def x_shots(urls: list[str]) -> dict[str, str]:
+    """Screenshots X posts as the X app shows them (logged in on this machine). {url: png path or 'ERROR: ...'}"""
+    if not urls:
+        return {}
+    home = Path("~/.local/share/recordly-x").expanduser()
+    env = dict(os.environ, LD_LIBRARY_PATH=str(home / "libs/root/usr/lib/x86_64-linux-gnu"))
+    out = Path(".xshots"); out.mkdir(exist_ok=True)
+    cmd = [str(home / "venv/bin/python"), str(Path(__file__).with_name("xshot.py")), str(out), *urls]
+    try:
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60 + 40 * len(urls))
+    except subprocess.TimeoutExpired:
+        return {u: "ERROR: X screenshots timed out" for u in urls}
+    got: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        if line.startswith("{"):
+            d = json.loads(line)
+            got[d["url"]] = d.get("file") or "ERROR: " + d.get("error", "failed")
+        elif line.startswith("X_LOGIN"):
+            print("  " + line)
+    return {u: got.get(u, "ERROR: " + (res.stderr.strip().splitlines() or ["no output"])[-1][:200]) for u in urls}
+
+
+def put_x_shot(run_id: str, video: int, beat: int, url: str, label: str, png_path: str) -> dict:
+    body = {"video": video, "beat": beat, "url": url, "label": label,
+            "png_base64": base64.b64encode(Path(png_path).read_bytes()).decode()}
+    return call("POST", f"/api/cc/runs/{run_id}/swap", body, timeout=180)
+
+
 def main(argv: list[str]) -> None:
     if not argv:
         sys.exit(__doc__)
@@ -202,6 +236,22 @@ def main(argv: list[str]) -> None:
                 print("  log: " + line)
         folder.mkdir(exist_ok=True)
         pack = call("GET", f"/api/packs/{run['pack_date']}")
+        # X posts: the server can only show the bare embed card, so shoot them here as the X app
+        # shows them (post, counts and replies) and upload those instead.
+        xbeats = [(v, b) for v in pack["videos"] if v.get("approved", True)
+                  for b in v.get("beats") or [] if X_POST.match(b.get("source_url") or "")]
+        if xbeats:
+            print(f"Shooting {len(xbeats)} X posts in the X app...")
+            shots_by_url = x_shots(sorted({b["source_url"] for _, b in xbeats}))
+            for v, b in xbeats:
+                got = shots_by_url[b["source_url"]]
+                if got.startswith("ERROR"):
+                    print(f"  V{v['number']} B{b['n']}: X post not shot ({got[7:]}); kept the server's card. Check it.")
+                    continue
+                res = put_x_shot(run_id, v["number"], b["n"], b["source_url"], b.get("source_label") or "", got)
+                if res.get("ok"):
+                    b["image"] = res["image"]
+            pack = call("GET", f"/api/packs/{run['pack_date']}")
         print(f"Screenshots are in {folder}/. Look at every one. Each line: video, beat, file, label, link.")
         for v in pack["videos"]:
             if not v.get("approved", True) or not v.get("beats"):
@@ -220,8 +270,15 @@ def main(argv: list[str]) -> None:
     elif cmd == "swap":
         run_id, video, beat, url = args[0], int(args[1]), int(args[2]), args[3]
         label = " ".join(args[4:])
-        res = call("POST", f"/api/cc/runs/{run_id}/swap", {"video": video, "beat": beat, "url": url, "label": label},
-                   timeout=180)
+        if X_POST.match(url):
+            got = x_shots([url])[url]
+            if got.startswith("ERROR"):
+                print(f"FAILED: {got[7:]}. Try another post or page.")
+                sys.exit(1)
+            res = put_x_shot(run_id, video, beat, url, label, got)
+        else:
+            res = call("POST", f"/api/cc/runs/{run_id}/swap", {"video": video, "beat": beat, "url": url, "label": label},
+                       timeout=180)
         if not res.get("ok"):
             print(f"FAILED: {res.get('problem')}. Try another page.")
             sys.exit(1)

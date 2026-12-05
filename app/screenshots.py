@@ -4,8 +4,10 @@ Rules: never bypass paywalls, logins or bot checks. Cookie banners are refused (
 essential-only, in any language) and any banner left over is removed, since it is not page
 content. Pages load in US English. A page showing a bot check ("verify you are human"), an error,
 a cookie wall that won't go away, or a non-English page is not used: the beat falls back to the
-story's next source (its X post first). X posts are captured from their public embed page, which
-shows the post (with its images and username) and no replies, restyled to X's black theme.
+story's next source (its X post first). Ad slots and pinned notices (ad choices, newsletter, app
+prompts) are hidden. X posts are captured here only as a fallback, from their public embed card
+restyled to X's black theme: Claude Code re-shoots them in the logged-in X app (claude-code/
+recordly-pack/xshot.py) and uploads those through the swap endpoint.
 """
 from __future__ import annotations
 
@@ -47,6 +49,12 @@ BLOCKED = re.compile(
 CONSENT_WORDS = re.compile(
     r"cookie|consent|gdpr|onetrust|didomi|sp_message|truste|qc-cmp|usercentrics|cookiebot|evidon|osano|iubenda|"
     r"integritet|datenschutz|kakor|privacy (settings|choices|preferences)|we value your privacy|your privacy (is|matters)",
+    re.I)
+# Notices pinned over the page that aren't its content: ad-choice notices, newsletter and app prompts.
+NOTICE_WORDS = re.compile(
+    r"personali[sz]ed ads|choice for ads|ad choices|your choices|pay to remove|subscribe|newsletter|sign up|"
+    r"sign in to|create (a free )?account|download (the|our) app|open in (the )?app|get the app|turn on notifications|"
+    r"allow notifications|we use cookies|privacy policy|terms of (use|service)|continue reading|reader mode",
     re.I)
 X_STATUS = re.compile(r"^https?://(www\.)?(x|twitter)\.com/[^/]+/status/(\d+)")
 
@@ -97,6 +105,20 @@ def compose(png: bytes) -> Image.Image:
     return canvas
 
 
+def blank_top(png: bytes) -> int:
+    """How many pixel rows at the top of a screenshot are one flat colour (an empty ad slot or gap)."""
+    img = Image.open(io.BytesIO(png)).convert("L")
+    w, h = img.size
+    small = img.resize((max(1, w // 4), h), Image.BILINEAR)
+    px = small.load()
+    sw = small.size[0]
+    for y in range(h):
+        row = [px[x, y] for x in range(0, sw, 2)]
+        if max(row) - min(row) > 12:
+            return y
+    return h
+
+
 def placeholder(url: str, reason: str) -> Image.Image:
     img = Image.new("RGB", (WIDTH, HEIGHT), (24, 24, 28))
     d = ImageDraw.Draw(img)
@@ -138,6 +160,7 @@ DECLINE_JS = """
 UNBLOCK_JS = """
 () => {
   const kw = new RegExp(%s, 'i');
+  const notice = new RegExp(%s, 'i');
   let removed = 0;
   for (const el of Array.from(document.querySelectorAll('body *'))) {
     if (!el.isConnected) continue;
@@ -147,6 +170,10 @@ UNBLOCK_JS = """
                  el.getAttribute('src') || '', (el.innerText || '').slice(0, 600)].join(' ');
     if (kw.test(sig)) { el.remove(); removed++; continue; }
     const r = el.getBoundingClientRect();
+    // Pinned notices in the lower half (sticky headers at the top are kept).
+    if (r.top > innerHeight * 0.4 && r.height < innerHeight * 0.6 && notice.test((el.innerText || '').slice(0, 600))) {
+      el.remove(); removed++; continue;
+    }
     if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && (el.innerText || '').trim().length < 20) {
       el.remove(); removed++;
     }
@@ -161,7 +188,39 @@ UNBLOCK_JS = """
   }
   return removed;
 }
-""" % repr(CONSENT_WORDS.pattern)
+""" % (repr(CONSENT_WORDS.pattern), repr(NOTICE_WORDS.pattern))
+
+# Hides ad slots (empty or not): ad iframes and the boxes around them, ad containers, and the
+# "Advertisement" placeholders they leave. Ads aren't the story and leave blank bands.
+ADS_JS = r"""
+() => {
+  const adFrame = /google_ads|doubleclick|googlesyndication|amazon-adsystem|adnxs|taboola|outbrain|criteo|adsafeprotected|moatads/i;
+  const adName = /(^|[\s_-])(ad|ads|advert|adverts|advertisement|adslot|adunit|ad-slot|ad-unit|ad-container|ad-wrapper|gpt-ad|dfp|sponsored|taboola|outbrain)([\s_-]|$)|google_ads|div-gpt-ad|adsbygoogle|sdaContainer|AdContainer|adWrapper/;
+  const adText = /^(advertisement|advertising|ad|ads|sponsored|sponsored content|story continues below( this ad| advertisement)?|scroll to continue( with content)?)$/i;
+  let n = 0;
+  const hide = el => { if (el && el !== document.body && el.style) { el.style.setProperty('display', 'none', 'important'); n++; } };
+  const box = el => {
+    // Climb to the biggest wrapper that holds nothing but the ad.
+    let cur = el;
+    while (cur.parentElement && cur.parentElement !== document.body) {
+      const p = cur.parentElement, r = p.getBoundingClientRect();
+      if ((p.innerText || '').replace(adText, '').trim().length > 20 || r.height > innerHeight * 0.7) break;
+      cur = p;
+    }
+    return cur;
+  };
+  for (const f of document.querySelectorAll('iframe')) {
+    if (adFrame.test((f.id || '') + ' ' + (f.src || '') + ' ' + (f.name || ''))) hide(box(f));
+  }
+  for (const el of document.querySelectorAll('ins.adsbygoogle, [id^="google_ads"], [id*="div-gpt-ad"], [data-ad], [data-ad-slot], [data-adunit]')) hide(box(el));
+  for (const el of document.querySelectorAll('body div, body aside, body section, body span')) {
+    const sig = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+    const t = (el.innerText || '').trim();
+    if ((adName.test(sig) && t.length < 40) || (adText.test(t) && el.getBoundingClientRect().height < 400)) hide(box(el));
+  }
+  return n;
+}
+"""
 
 # What is on screen: title, page language, visible text, and any big consent box still visible.
 INSPECT_JS = """
@@ -278,14 +337,28 @@ class Screenshotter:
                 page.evaluate(X_BLACK_JS)
                 page.wait_for_timeout(1500)
                 return card.screenshot(type="png")
-            page.evaluate(UNBLOCK_JS)
-            page.wait_for_timeout(400)
+            # Declining can reload the page, and some notices only show up once it settles.
+            try:
+                page.wait_for_load_state("networkidle", timeout=6000)
+            except Exception:
+                pass
+            page.wait_for_timeout(1500)
+            for _ in range(2):
+                page.evaluate(UNBLOCK_JS)
+                page.evaluate(ADS_JS)
+                page.wait_for_timeout(1200)
             why = problem(page.evaluate(INSPECT_JS))
             if why:
                 raise Blocked(why)
             page.evaluate("() => window.scrollTo(0, 0)")
             page.wait_for_timeout(500)
-            return page.screenshot(type="png")
+            png = page.screenshot(type="png")
+            band = blank_top(png) / SCALE
+            if 30 <= band < VIEW_H * 0.6:
+                # Start below the empty band so the page's own header sits at the top.
+                png = page.screenshot(type="png", full_page=True,
+                                      clip={"x": 0, "y": band, "width": VIEW_W, "height": VIEW_H})
+            return png
         finally:
             ctx.close()
 

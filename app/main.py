@@ -8,6 +8,7 @@ Private by design: published on 127.0.0.1 only and reached through Tailscale.
 """
 from __future__ import annotations
 
+import base64
 import hmac
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
@@ -115,8 +116,9 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     def cc_swap(run_id: str, body: dict = Body(...)):
         run = run_or_404(run_id)
         try:
+            png = base64.b64decode(body["png_base64"]) if body.get("png_base64") else None
             return pipeline.swap(run.pack_date, int(body["video"]), int(body["beat"]),
-                                 str(body["url"]), str(body.get("label", "")))
+                                 str(body["url"]), str(body.get("label", "")), png)
         except Busy as e:
             raise HTTPException(409, str(e))
         except (ValueError, KeyError) as e:
