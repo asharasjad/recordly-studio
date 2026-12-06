@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -81,6 +82,31 @@ def run_claude(run_id: str, prompt: str) -> None:
             {"error": "Claude Code on the server stopped before finishing. Tap Find news to try again."})
 
 
+def x_recaptures() -> None:
+    """Recaptures of X posts the owner asked for on the phone: shot in the X app and uploaded."""
+    jobs = api("POST", "/api/cc/xjobs") or []
+    if not jobs:
+        return
+    os.environ["RECORDLY_XSHOTS"] = str(WORK / "xshots")
+    shots = recordly.x_shots(sorted({j["url"] for j in jobs}))
+    for j in jobs:
+        got = shots.get(j["url"], "ERROR: missing")
+        if got.startswith("ERROR"):
+            say(f"X recapture {j['date']} V{j['video']} B{j['beat']} failed: {got[7:]}")
+            continue
+        res = recordly.put_x_shot("", j["video"], j["beat"], j["url"], j.get("label", ""), got, date=j["date"])
+        say(f"X recapture {j['date']} V{j['video']} B{j['beat']}: {'ok' if res.get('ok') else res.get('problem')}")
+
+
+def x_loop() -> None:
+    while True:
+        try:
+            x_recaptures()
+        except Exception as e:
+            say(f"x error: {e!r}")
+        time.sleep(5)
+
+
 def tick() -> None:
     run = api("POST", "/api/cc/next")
     if run:
@@ -102,6 +128,7 @@ def tick() -> None:
 def main() -> None:
     WORK.mkdir(parents=True, exist_ok=True)
     say("Recordly runner started. Waiting for the app.")
+    threading.Thread(target=x_loop, daemon=True).start()   # X recaptures don't wait behind a Claude job
     while True:
         try:
             tick()

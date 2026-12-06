@@ -105,6 +105,14 @@ def compose(png: bytes) -> Image.Image:
     return canvas
 
 
+def as_is(data: bytes) -> Image.Image:
+    """The owner's own picture, kept as it is (only turned upright and capped in size)."""
+    from PIL import ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    img.thumbnail((WIDTH * 2, HEIGHT * 2))
+    return img
+
+
 def blank_top(png: bytes) -> int:
     """How many pixel rows at the top of a screenshot are one flat colour (an empty ad slot or gap)."""
     img = Image.open(io.BytesIO(png)).convert("L")
@@ -364,7 +372,7 @@ class Screenshotter:
 
 
 def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log: Log,
-                  shooter_factory=Screenshotter) -> list[str]:
+                  shooter_factory=Screenshotter, save_failed: bool = True) -> list[str]:
     """items: [{order, video, beat, label, url, fallbacks?: [{url, label}]}] in final order.
 
     Tries each beat's url, then its fallbacks, until one gives a usable screenshot. Sets on each
@@ -400,8 +408,12 @@ def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log:
                 break
             if img is None:
                 it["used_url"], it["used_label"] = it["url"], it["label"]
-                img = placeholder(it["url"], first_problem or "unknown error")
                 it["failed"] = True
+                it["problem"] = first_problem
+                if not save_failed:   # keep whatever image is there now
+                    names.append(name)
+                    continue
+                img = placeholder(it["url"], first_problem or "unknown error")
             it["problem"] = first_problem
             save_jpeg(img, images_dir / name, base_time + timedelta(minutes=it["order"]))
             names.append(name)

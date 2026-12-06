@@ -112,17 +112,31 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    def do_swap(date: str, body: dict):
+        try:
+            png = base64.b64decode(body["png_base64"]) if body.get("png_base64") else None
+            return pipeline.swap(date, int(body["video"]), int(body["beat"]),
+                                 str(body["url"]), str(body.get("label", "")), png, bool(body.get("exact")))
+        except Busy as e:
+            raise HTTPException(409, str(e))
+        except (ValueError, KeyError, TypeError, OSError) as e:   # OSError: not an image
+            raise HTTPException(400, str(e))
+
     @app.post("/api/cc/runs/{run_id}/swap", dependencies=[Depends(auth)])
     def cc_swap(run_id: str, body: dict = Body(...)):
         run = run_or_404(run_id)
-        try:
-            png = base64.b64decode(body["png_base64"]) if body.get("png_base64") else None
-            return pipeline.swap(run.pack_date, int(body["video"]), int(body["beat"]),
-                                 str(body["url"]), str(body.get("label", "")), png)
-        except Busy as e:
-            raise HTTPException(409, str(e))
-        except (ValueError, KeyError) as e:
-            raise HTTPException(400, str(e))
+        if not run.pack_date:
+            raise HTTPException(400, "This run has no pack yet.")
+        return do_swap(run.pack_date, body)
+
+    @app.post("/api/cc/packs/{date}/swap", dependencies=[Depends(auth)])
+    def cc_swap_date(date: str, body: dict = Body(...)):
+        return do_swap(date, body)
+
+    @app.post("/api/cc/xjobs", dependencies=[Depends(auth)])
+    def cc_xjobs():
+        """X post recaptures the phone asked for; the runner claims them all."""
+        return store.take_x_jobs()
 
     @app.post("/api/cc/runs/{run_id}/release", dependencies=[Depends(auth)])
     def cc_release(run_id: str):
@@ -181,17 +195,18 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
             p = None
         if not p:
             raise HTTPException(404, "No such file.")
-        return FileResponse(p)
+        # A re-shot image keeps its name, so phones must not reuse an old copy.
+        return FileResponse(p, headers={"Cache-Control": "no-cache"})
 
     @app.post("/api/packs/{date}/recapture", dependencies=[Depends(auth)])
     def recapture(date: str, body: dict = Body(...)):
         try:
-            pipeline.recapture(date, int(body["video"]), int(body["beat"]))
+            via = pipeline.recapture(date, int(body["video"]), int(body["beat"]))
         except Busy as e:
             raise HTTPException(409, str(e))
         except (KeyError, TypeError, ValueError):
             raise HTTPException(400, "Unknown video or beat.")
-        return {"ok": True}
+        return {"ok": True, "via": via}
 
     @app.post("/api/drive/upload", dependencies=[Depends(auth)])
     def drive_upload():

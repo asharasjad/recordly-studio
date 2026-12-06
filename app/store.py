@@ -55,6 +55,19 @@ class Store:
             runs.insert(0, run)
             self._write(self.root / "runs.json", [r.model_dump() for r in runs[:200]])
 
+    # -- X post recaptures (done by the runner, which is logged in to X) --
+    def add_x_job(self, job: dict) -> None:
+        with self.lock:
+            jobs = [j for j in self._read("xjobs.json", []) if (j["date"], j["video"], j["beat"]) != (job["date"], job["video"], job["beat"])]
+            self._write(self.root / "xjobs.json", (jobs + [job])[-50:])
+
+    def take_x_jobs(self) -> list[dict]:
+        with self.lock:
+            jobs = self._read("xjobs.json", [])
+            if jobs:
+                self._write(self.root / "xjobs.json", [])
+            return jobs
+
     # -- settings --
     def settings(self, default_schedule: str) -> dict:
         s = self._read("settings.json", {})

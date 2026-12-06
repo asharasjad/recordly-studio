@@ -154,6 +154,35 @@ def test_full_run(client):
     assert beat["source_url"] == "https://x.com/other/status/456" and beat["image"] == up["image"]
     img = client.get(f"/api/packs/{date}/{up['image']}", headers=H)
     assert Image.open(io.BytesIO(img.content)).size == (1320, 2868)
+
+    # A failed swap keeps the good image (no "Screenshot failed" placeholder over it).
+    again = client.post(f"/api/cc/runs/{run['id']}/swap", headers=H,
+                        json={"video": 3, "beat": 3, "url": "https://fail.example/z", "label": "Other on X"}).json()
+    assert again["ok"] is False
+    assert client.get(f"/api/packs/{date}/{up['image']}", headers=H).content == img.content
+
+    # The phone's Recapture on an X post goes to the runner (logged in to X), once.
+    r = client.post(f"/api/packs/{date}/recapture", json={"video": 3, "beat": 3}, headers=H).json()
+    assert r == {"ok": True, "via": "x"}
+    jobs = client.post("/api/cc/xjobs", headers=H).json()
+    assert [(j["video"], j["beat"], j["url"]) for j in jobs] == [(3, 3, "https://x.com/other/status/456")]
+    assert client.post("/api/cc/xjobs", headers=H).json() == []
+    up2 = client.post(f"/api/cc/packs/{date}/swap", headers=H, json={
+        "video": 3, "beat": 3, "url": jobs[0]["url"], "label": jobs[0]["label"],
+        "png_base64": base64.b64encode(buf.getvalue()).decode()}).json()
+    assert up2["ok"] is True
+
+    # The owner's own picture from the phone is kept as it is.
+    jpg = io.BytesIO(); Image.new("RGB", (900, 1600), (200, 10, 10)).save(jpg, "JPEG")
+    own = client.post(f"/api/cc/packs/{date}/swap", headers=H, json={
+        "video": 3, "beat": 1, "url": "https://example.com/a", "label": "Mine", "exact": True,
+        "png_base64": base64.b64encode(jpg.getvalue()).decode()}).json()
+    assert own["ok"] is True
+    got = Image.open(io.BytesIO(client.get(f"/api/packs/{date}/{own['image']}", headers=H).content))
+    assert got.size == (900, 1600)
+    bad = client.post(f"/api/cc/packs/{date}/swap", headers=H, json={
+        "video": 3, "beat": 1, "url": "u", "png_base64": base64.b64encode(b"not an image").decode(), "exact": True})
+    assert bad.status_code == 400
     run = client.post(f"/api/cc/runs/{run['id']}/release", headers=H).json()
     assert run["phase"] == "finalReview" and run["checking_until"] is None
 

@@ -76,7 +76,10 @@ class Pipeline:
         """Hands the pack to the phone when Claude Code's screenshot check ran out of time."""
         for r in self.store.runs():
             if r.phase == "capturing" and r.checking_until and time.time() > r.checking_until:
-                self.release(r.id, note="Screenshot check timed out; sending what we have.")
+                try:
+                    self.release(r.id, note="Screenshot check timed out; sending what we have.")
+                except ValueError:   # released at the same moment by Claude Code
+                    pass
 
     def release(self, run_id: str, note: str = "Claude Code checked the screenshots.") -> Run:
         """Screenshots are checked: the phone can review the pack."""
@@ -87,9 +90,11 @@ class Pipeline:
         return self._update(run, phase="finalReview", progress=0.9, checking_until=None,
                             step="Scripts and screenshots are ready. Review them.")
 
-    def swap(self, date: str, video: int, beat: int, url: str, label: str = "", png: bytes | None = None) -> dict:
+    def swap(self, date: str, video: int, beat: int, url: str, label: str = "", png: bytes | None = None,
+             exact: bool = False) -> dict:
         """Points a beat at another page and captures it now (or uses png, a phone-sized screenshot
-        taken elsewhere, such as an X post shot through the owner's logged-in X). Returns what happened."""
+        taken elsewhere, such as an X post shot through the owner's logged-in X; exact keeps it as it is,
+        for the owner's own picture from the phone). Returns what happened."""
         if self.busy():
             raise Busy("Screenshots are still being taken. Try again when they're done.")
         pack = self.store.pack(date)
@@ -106,12 +111,13 @@ class Pipeline:
         with self._lock:
             if png is not None:
                 name = f"{order:02d}-video{video:02d}-beat{beat}-{screenshots.slug(it['label'])}.jpg"
-                screenshots.save_jpeg(screenshots.compose(png), self.store.pack_dir(date) / "images" / name,
+                img = screenshots.as_is(png) if exact else screenshots.compose(png)
+                screenshots.save_jpeg(img, self.store.pack_dir(date) / "images" / name,
                                       taken + timedelta(minutes=order))
                 names = [name]
             else:
                 names = screenshots.capture_beats([it], self.store.pack_dir(date) / "images", taken,
-                                                  lambda m: None, self.shooter_factory)
+                                                  lambda m: None, self.shooter_factory, save_failed=False)
         if it.get("failed"):
             return {"ok": False, "problem": it.get("problem") or "capture failed", "image": b["image"]}
         old = self.store.pack_dir(date) / b["image"]
@@ -289,7 +295,9 @@ class Pipeline:
         self.log_line(run.id, "Approved. The pack is ready to record.", step=False)
         return self._update(run, phase="ready", progress=1.0, step="Ready to record")
 
-    def recapture(self, date: str, video: int, beat: int) -> None:
+    def recapture(self, date: str, video: int, beat: int) -> str:
+        """Takes a beat's screenshot again. X posts go to the runner (logged in to X), which shoots
+        them in the X app and uploads them; returns "x" for those, "server" otherwise."""
         pack = self.store.pack(date)
         if not pack:
             raise ValueError("No pack for that date.")
@@ -297,6 +305,10 @@ class Pipeline:
         b = next((x for x in (v or {}).get("beats", []) if x["n"] == beat), None)
         if not b or not b.get("image"):
             raise ValueError("Unknown video or beat.")
+        if screenshots.is_x(b.get("source_url") or ""):
+            self.store.add_x_job({"date": date, "video": video, "beat": beat, "url": b["source_url"],
+                                  "label": b.get("source_label", ""), "at": time.time()})
+            return "x"
 
         def job():
             name = b["image"].split("/")[-1]
@@ -305,8 +317,9 @@ class Pipeline:
             screenshots.capture_beats([{"order": order, "video": video, "beat": beat,
                                         "label": b.get("source_label", ""), "url": b["source_url"]}],
                                       self.store.pack_dir(date) / "images", base, lambda m: None,
-                                      self.shooter_factory)
+                                      self.shooter_factory, save_failed=False)
         self._start(job)
+        return "server"
 
     # ---------- worker ----------
     def _capture(self, run: Run) -> None:

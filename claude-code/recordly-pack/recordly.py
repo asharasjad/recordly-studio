@@ -126,7 +126,7 @@ def x_shots(urls: list[str]) -> dict[str, str]:
         return {}
     home = Path("~/.local/share/recordly-x").expanduser()
     env = dict(os.environ, LD_LIBRARY_PATH=str(home / "libs/root/usr/lib/x86_64-linux-gnu"))
-    out = Path(".xshots"); out.mkdir(exist_ok=True)
+    out = Path(os.environ.get("RECORDLY_XSHOTS", ".xshots")); out.mkdir(parents=True, exist_ok=True)
     cmd = [str(home / "venv/bin/python"), str(Path(__file__).with_name("xshot.py")), str(out), *urls]
     try:
         res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60 + 40 * len(urls))
@@ -142,10 +142,20 @@ def x_shots(urls: list[str]) -> dict[str, str]:
     return {u: got.get(u, "ERROR: " + (res.stderr.strip().splitlines() or ["no output"])[-1][:200]) for u in urls}
 
 
-def put_x_shot(run_id: str, video: int, beat: int, url: str, label: str, png_path: str) -> dict:
+def put_x_shot(run_id: str, video: int, beat: int, url: str, label: str, png_path: str, date: str = "") -> dict:
+    """Uploads an X app screenshot for a beat (by run id, or by pack date when date is given)."""
     body = {"video": video, "beat": beat, "url": url, "label": label,
             "png_base64": base64.b64encode(Path(png_path).read_bytes()).decode()}
-    return call("POST", f"/api/cc/runs/{run_id}/swap", body, timeout=180)
+    for attempt in range(4):
+        try:
+            path = f"/api/cc/packs/{date}/swap" if date else f"/api/cc/runs/{run_id}/swap"
+            return call("POST", path, body, timeout=180)
+        except SystemExit as e:   # call() exits on errors; a 409 means screenshots are still being saved
+            if "409" in str(e) and attempt < 3:
+                time.sleep(10)
+                continue
+            return {"ok": False, "problem": str(e)[:300]}
+    return {"ok": False, "problem": "server busy"}
 
 
 def main(argv: list[str]) -> None:
@@ -249,8 +259,8 @@ def main(argv: list[str]) -> None:
                     print(f"  V{v['number']} B{b['n']}: X post not shot ({got[7:]}); kept the server's card. Check it.")
                     continue
                 res = put_x_shot(run_id, v["number"], b["n"], b["source_url"], b.get("source_label") or "", got)
-                if res.get("ok"):
-                    b["image"] = res["image"]
+                if not res.get("ok"):
+                    print(f"  V{v['number']} B{b['n']}: upload failed ({res.get('problem')}); kept the server's card. Check it.")
             pack = call("GET", f"/api/packs/{run['pack_date']}")
         print(f"Screenshots are in {folder}/. Look at every one. Each line: video, beat, file, label, link.")
         for v in pack["videos"]:
@@ -276,6 +286,9 @@ def main(argv: list[str]) -> None:
                 print(f"FAILED: {got[7:]}. Try another post or page.")
                 sys.exit(1)
             res = put_x_shot(run_id, video, beat, url, label, got)
+            if not res.get("ok"):
+                print(f"FAILED: {res.get('problem')}. Try again or use another page.")
+                sys.exit(1)
         else:
             res = call("POST", f"/api/cc/runs/{run_id}/swap", {"video": video, "beat": beat, "url": url, "label": label},
                        timeout=180)

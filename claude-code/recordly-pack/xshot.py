@@ -27,7 +27,10 @@ STATUS = re.compile(r"^https?://(www\.)?(x|twitter)\.com/([^/]+)/status/(\d+)")
 # Hides X's pop-ups and nags (open-in-app, sign-up, notifications prompts), not page content.
 TIDY_JS = """
 () => {
-  const nag = /open (in|the) app|get the app|turn on notifications|don.t miss what.s happening|sign up|log in|see what.s happening|unlock more|subscribe to premium|try premium|upgrade to premium/i;
+  const nag = /open (in|the) app|get the app|turn on notifications|don.t miss what.s happening|sign up|log in|see what.s happening|unlock more|subscribe to premium|try premium|upgrade to premium|cookies/i;
+  for (const b of document.querySelectorAll('button, [role=button]')) {
+    if (/^(refuse non-essential cookies|reject all|refuse all)$/i.test((b.innerText || '').trim())) { try { b.click(); } catch (e) {} }
+  }
   for (const sel of ['[data-testid="sheetDialog"]', '[role="dialog"]', '[data-testid="BottomBar"]',
                      '[data-testid="app-bar-close"]', '#layers [data-testid="mask"]',
                      '[data-testid="FloatingActionButtonBase"]', 'a[href="/compose/post"]']) {
@@ -83,6 +86,8 @@ def main(argv: list[str]) -> int:
                 except Exception:
                     pass
                 page.wait_for_timeout(2500)
+                page.evaluate(TIDY_JS)
+                page.wait_for_timeout(500)
                 page.evaluate(TIDY_JS)
                 page.evaluate("() => window.scrollTo(0, 0)")
                 page.wait_for_timeout(600)
