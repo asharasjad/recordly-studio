@@ -84,7 +84,7 @@ def run_claude(run_id: str, prompt: str) -> None:
 
 def x_recaptures() -> None:
     """Recaptures of X posts the owner asked for on the phone: shot in the X app and uploaded."""
-    jobs = api("POST", "/api/cc/xjobs") or []
+    jobs = recordly.call("POST", "/api/cc/xjobs") or []   # errors are logged once by x_loop
     if not jobs:
         return
     os.environ["RECORDLY_XSHOTS"] = str(WORK / "xshots")
@@ -99,12 +99,19 @@ def x_recaptures() -> None:
 
 
 def x_loop() -> None:
+    last = ""
     while True:
         try:
             x_recaptures()
-        except Exception as e:
-            say(f"x error: {e!r}")
-        time.sleep(5)
+            last = ""
+            time.sleep(5)
+        except (Exception, SystemExit) as e:
+            # Say a problem once, not every few seconds, and check less often while it lasts.
+            msg = str(e) if isinstance(e, SystemExit) else repr(e)
+            if msg != last:
+                say(f"X recaptures: {msg}")
+                last = msg
+            time.sleep(60)
 
 
 def tick() -> None:
