@@ -8,6 +8,8 @@ Private by design: published on 127.0.0.1 only and reached through Tailscale.
 """
 from __future__ import annotations
 
+from typing import Literal
+
 import base64
 import hmac
 
@@ -93,8 +95,8 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
             raise HTTPException(400, str(e))
 
     @app.post("/api/cc/next", dependencies=[Depends(auth)])
-    def cc_next():
-        run = pipeline.claim_next()
+    def cc_next(runner: Literal["server", "laptop"] = "server"):
+        run = pipeline.claim_next(runner)
         return run.model_dump() if run else None
 
     @app.post("/api/cc/check", dependencies=[Depends(auth)])

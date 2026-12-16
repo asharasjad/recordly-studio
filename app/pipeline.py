@@ -24,6 +24,7 @@ from . import markdown, screenshots
 from .config import Config
 from .models import Run, ScriptSet, StoryList, Story, now_iso
 from .rules import check
+from .editorial import independent_page, is_hn, post_id, source_errors, voice_errors
 from .store import Store
 
 CATEGORY_ORDER = ["top", "hack", "repo", "model", "workstation"]
@@ -37,9 +38,12 @@ def fallbacks(video: dict, beat: dict) -> list[dict]:
     cands = [{"url": s.get("url", ""), "label": s.get("label", "")}
              for s in (video.get("research") or {}).get("sources") or []]
     cands += [{"url": b.get("source_url", ""), "label": b.get("source_label", "")} for b in video.get("beats", [])]
-    cands.sort(key=lambda c: 0 if screenshots.is_x(c["url"]) else 1)
+    used = {b.get("source_url") for b in video.get("beats", [])}
+    used_ids = {post_id(u) for u in used if u}
+    cands = [c for c in cands if not post_id(c["url"]) or post_id(c["url"]) not in used_ids]
+    cands.sort(key=lambda c: (c["url"] in used, not screenshots.is_x(c["url"])))
     for c in cands:
-        if c["url"] and c["url"] not in seen:
+        if c["url"] and not is_hn(c["url"]) and c["url"] not in seen:
             seen.add(c["url"])
             out.append(c)
     return out
@@ -104,6 +108,14 @@ class Pipeline:
         b = next((x for x in (v or {}).get("beats", []) if x["n"] == beat), None)
         if not b or not b.get("image"):
             raise ValueError("Unknown video or beat.")
+        if not exact and is_hn(url) and any(
+                other is not b and is_hn(other.get("source_url") or "")
+                for item in pack["videos"] for other in item.get("beats", [])):
+            return {"ok": False, "problem": "Use an original source. This pack already shows Hacker News."}
+        if not exact and post_id(url) and any(
+                other is not b and post_id(other.get("source_url") or "") == post_id(url)
+                for other in v["beats"]):
+            return {"ok": False, "problem": "This post already appears in this video."}
         name = b["image"].split("/")[-1]
         order = int(name.split("-")[0]) if name[:2].isdigit() else 1
         it = {"order": order, "video": video, "beat": beat, "label": label or b.get("source_label", ""), "url": url}
@@ -161,14 +173,16 @@ class Pipeline:
     # ---------- queue (phone asks, Claude Code picks up) ----------
     def queue_run(self, request) -> Run:
         run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), request=request, phase="queued",
-                  progress=0.05, step="Waiting for Claude Code on your server to pick this up…", trigger="app")
+                  progress=0.05, step=f"Waiting for Claude Code on your {request.runner} to pick this up…", trigger="app")
         self.store.save_run(run)
         self.log_line(run.id, f"Requested {request.total} stories from the phone.", step=False)
         return run
 
-    def claim_next(self) -> Run | None:
+    def claim_next(self, runner: str = "server") -> Run | None:
+        """The oldest queued run meant for this runner (the server or the owner's laptop)."""
         with self._lock:
-            queued = sorted((r for r in self.store.runs() if r.phase == "queued"), key=lambda r: r.started_at)
+            queued = sorted((r for r in self.store.runs() if r.phase == "queued" and r.request.runner == runner),
+                            key=lambda r: r.started_at)
             if not queued:
                 return None
             run = self._update(queued[0], phase="researching", progress=0.15,
@@ -180,6 +194,14 @@ class Pipeline:
     def submit_stories(self, data: StoryList, date: str | None = None, run_id: str | None = None) -> Run:
         date = date or self._today()
         stories = sorted(data.stories, key=lambda s: CATEGORY_ORDER.index(s.category))
+        if sum(is_hn(src.url) for story in stories for src in story.sources) > 1:
+            raise ValueError("Use at most one Hacker News discussion across the pack. Find the original source.")
+        for i, story in enumerate(stories,1):
+            if errors := voice_errors(story.hook):
+                raise ValueError(f"Story {i} hook · {errors[0]}")
+            if not any(independent_page(src.url) for src in story.sources):
+                raise ValueError(f"Story {i} needs a separate primary source or original reporting.")
+            story.sources.sort(key=lambda src: 0 if post_id(src.url) else 2 if is_hn(src.url) else 1)
         pack = {
             "date": date,
             "split": data.request.split(),
@@ -225,8 +247,21 @@ class Pipeline:
 
     @staticmethod
     def check_scripts(scripts: ScriptSet) -> dict[int, list[str]]:
-        return {v.number: check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook).problems
-                for v in scripts.videos}
+        results = {}
+        hn = 0
+        for v in scripts.videos:
+            issues = check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook, v.caption).problems
+            urls = [b.source_url for b in v.beats]
+            hn += sum(is_hn(url) for url in urls)
+            if hn > 1 and any(is_hn(url) for url in urls):
+                issues.append("Only one Hacker News screenshot is allowed across a pack.")
+            ids = [post_id(url) for url in urls if post_id(url)]
+            if len(ids) != len(set(ids)):
+                issues.append("Choose a distinct X status for each screenshot.")
+            if v.number in results:
+                issues.append("Duplicate video number.")
+            results[v.number] = issues
+        return results
 
     def submit_scripts(self, run_id: str, scripts: ScriptSet) -> Run:
         run = self.store.get_run(run_id)
@@ -239,6 +274,15 @@ class Pipeline:
         if missing:
             raise ValueError(f"Missing scripts for approved stories: {missing}")
         problems = self.check_scripts(scripts)
+        for v in chosen:
+            n = v["number"]
+            if by_n[n].link != (v.get("link") or ""):
+                problems[n].append("Use exactly the approved link field, including an empty field.")
+            problems[n].extend(source_errors([b.source_url for b in by_n[n].beats],
+                               [s["url"] for s in v["research"]["sources"]]))
+        failed = [f"#{n} " + "; ".join(errors) for n, errors in problems.items() if errors]
+        if failed:
+            raise ValueError("Fix scripts before capture. " + " | ".join(failed)[:1600])
         for v in chosen:
             s = by_n[v["number"]]
             v.update({"hook": s.hook, "opener": s.opener, "caption": s.caption, "link": s.link or None,
@@ -351,6 +395,8 @@ class Pipeline:
             self.store.save_pack(pack)
             markdown.write_all(pack, self.store.pack_dir(pack["date"]))
             failing = sum(1 for v in chosen if v.get("rule_problems"))
+            x_count = sum(bool(post_id(b["source_url"])) and not it.get("failed") for it,b in zip(items,refs))
+            log(f"X screenshots after fallbacks {x_count}/{len(items)}.")
             log(f"Screenshots done ({swapped} swapped for a cleaner source, {failed} failed)."
                 + (f" {failing} script(s) still break a rule." if failing else "")
                 + " Claude Code is checking them.")

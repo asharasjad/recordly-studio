@@ -52,7 +52,10 @@ def main(argv: list[str]) -> int:
         ctx = browser.new_context(storage_state=str(SESSION), user_agent=ua, locale="en-US",
                                   viewport={"width": 1280, "height": 1000})
         page = ctx.new_page()
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        if response and response.status in (401, 403, 429, 503):
+            print(f"X_SEARCH_UNAVAILABLE HTTP {response.status}")
+            return 3
         try:
             page.wait_for_selector('article[data-testid="tweet"]', timeout=20000)
         except Exception:

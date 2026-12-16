@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+from .editorial import voice_errors
 from dataclasses import dataclass, field
 
-BANNED_WORDS = re.compile(r"\b(likes?|views|viral|tweets?|retweets?|reposts?)\b", re.I)
+BANNED_WORDS = re.compile(r"\b(likes|views|viral|tweets?|retweets?|reposts?)\b", re.I)
 # Hype that replaces facts; the channel's energy comes from what happened, not these.
 HYPE = re.compile(r"\b(game ?changer|game ?changing|revolutionary|revolutioni[sz]e[sd]?|insane(ly)?|mind ?blowing|buckle up|let'?s dive in|you won'?t believe|in a world where)\b", re.I)
 # Words a punchy opening never starts with.
@@ -38,7 +39,7 @@ class RuleReport:
         return not self.problems
 
 
-def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "") -> RuleReport:
+def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", caption: str = "") -> RuleReport:
     """beats: [{say, source_url}, ...]; hook: the on-screen hook (checked when given)."""
     says = [b.get("say", "") for b in beats]
     joined = " ".join(says)
@@ -50,6 +51,10 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "") -> R
     last = says[-1] if says else ""
     has_q = "?" in last
     problems: list[str] = []
+    for field_name, text in [("Hook",hook),("Caption",caption), *[(f"Beat {i}",t) for i,t in enumerate(says,1)]]:
+        problems.extend(f"{field_name} · {issue}" for issue in voice_errors(text))
+    if not any("Rewrite" in problem for problem in problems):
+        problems.extend(voice_errors(joined))
     if len(beats) != 4:
         problems.append(f"needs exactly 4 beats, has {len(beats)}")
     if words < 95:
@@ -62,9 +67,9 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "") -> R
         problems.append(f"{digits} digit(s) in the Say lines; spell numbers out")
     if dashes:
         problems.append(f"{dashes} dash(es) in the Say lines")
-    if not 2 <= links <= 3:
-        problems.append(f"{links} different links (needs 2 to 3)")
-    if not has_q:
+    if not 2 <= links <= 4:
+        problems.append(f"{links} different links (needs 2 to 4)")
+    if not has_q or joined.count("?") != 1:
         problems.append("beat 4 must contain one question")
     first = split_sentences(says[0])[0] if says and says[0].strip() else ""
     if len(first.split()) > FIRST_SENTENCE_MAX:
@@ -86,6 +91,12 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "") -> R
         m = CTA_PATTERN.search(last.strip())
         if not m:
             problems.append('beat 4 must end with: Comment "KEYWORD" and I\'ll send you the repo. (or ...the link to the model.)')
-        elif cta and cta.strip() != m.group(0):
+        elif (cta or "").strip() != m.group(0):
             problems.append("the CTA field must match the CTA spoken at the end of beat 4")
+        elif caption and not caption.strip().endswith(m.group(0)):
+            problems.append("End the caption with the exact CTA from beat four.")
+        elif ("github.com/" in link.lower()) != (m.group(2) == "the repo"):
+            problems.append("Match the comment offer to the approved repo or model.")
+    elif cta or link or re.search(r"""\bcomment\s+["'“]""", joined + " " + caption, re.I):
+        problems.append("Leave CTA and link empty unless the brief provides a repo or model.")
     return RuleReport(words, longest, digits, dashes, links, has_q, problems)

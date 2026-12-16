@@ -18,6 +18,7 @@ class RunRequest(BaseModel):
     models: int = Field(0, ge=0, le=12)
     workstation: int = Field(5, ge=0, le=12)
     focus: str = Field("", max_length=300)
+    runner: Literal["server", "laptop"] = "server"   # where Claude Code researches and writes
 
     @property
     def total(self) -> int:

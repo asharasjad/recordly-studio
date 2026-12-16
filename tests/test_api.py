@@ -72,9 +72,16 @@ def stories_body(split):
 
 def script(number, url3="https://example.com/c"):
     urls = ["https://example.com/a", "https://github.com/a/b", url3, "https://github.com/a/b"]
-    return {"number": number, "hook": f"HOOK {number}", "opener": "GITHUB REPO ALERT!!!", "caption": "cap",
+    video = {"number": number, "hook": f"HOOK {number}", "opener": "GITHUB REPO ALERT!!!", "caption": "cap",
             "link": "https://github.com/a/b", "cta": 'Comment "BOARD" and I\'ll send you the repo.',
             "beats": [{"say": s, "source_label": f"L{i}", "source_url": urls[i]} for i, s in enumerate(SAY)]}
+    if number == 3:
+        video["link"] = "https://github.com/a/repo1"
+        video["caption"] += " " + video["cta"]
+    else:
+        video["link"] = video["cta"] = ""
+        video["beats"][-1]["say"] = SAY[-1].split(" Comment")[0].replace("your phone?", "your phone while you sleep?")
+    return video
 
 
 def test_health_is_open_and_api_needs_token(client):
@@ -95,6 +102,17 @@ def test_phone_button_queues_and_claude_code_claims(client):
                     json=stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}), headers=H).json()
     assert r["id"] == run["id"] and r["phase"] == "storyReview"
     assert [x["id"] for x in client.get("/api/runs", headers=H).json()] == [run["id"]]
+
+
+def test_laptop_runs_wait_for_the_laptop(client):
+    run = client.post("/api/runs", json={"top": 1, "hacks": 0, "repos": 0, "workstation": 0, "runner": "laptop"},
+                      headers=H).json()
+    assert run["request"]["runner"] == "laptop" and "laptop" in run["step"]
+    assert client.post("/api/cc/next", headers=H).json() is None                  # the server leaves it alone
+    claimed = client.post("/api/cc/next?runner=laptop", headers=H).json()
+    assert claimed["id"] == run["id"] and claimed["phase"] == "researching"
+    assert client.post("/api/cc/next?runner=laptop", headers=H).json() is None
+    assert client.post("/api/cc/next?runner=phone", headers=H).status_code == 422
 
 
 def test_full_run(client):

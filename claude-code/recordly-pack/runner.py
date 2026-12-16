@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Recordly runner: lets the Recordly app drive Claude Code on this server with no one at the keyboard.
+"""Recordly runner: lets the Recordly app drive Claude Code on this machine with no one at the keyboard.
+
+Runs on the server (RECORDLY_RUNNER=server, the default) or on the owner's laptop (RECORDLY_RUNNER=laptop).
+The app picks where each Find news job runs; each runner only takes its own jobs. X recaptures stay on the
+server.
 
 Polls Recordly Studio every few seconds (no AI involved while idle):
   - the owner taps Find news      -> claims the run, starts `claude -p "/recordly-pack research …"`
@@ -27,6 +31,9 @@ CLAUDE = os.environ.get("RECORDLY_CLAUDE", str(Path("~/.local/bin/claude").expan
 WORK = Path(os.environ.get("RECORDLY_WORK", "~/recordly-work")).expanduser()
 STATE = WORK / "handled.json"
 JOB_TIMEOUT = 75 * 60
+RUNNER = os.environ.get("RECORDLY_RUNNER", "server")
+if RUNNER not in ("server", "laptop"):
+    sys.exit("RECORDLY_RUNNER must be server or laptop.")
 HELPER = f"python3 {HERE / 'recordly.py'}"
 # Read-only research tools plus the helper. File writes are limited to the job folder (acceptEdits).
 TOOLS = [
@@ -79,7 +86,7 @@ def run_claude(run_id: str, prompt: str) -> None:
     say(f"{run_id}: Claude Code finished (ok={ok}), run is {run and run['phase']}")
     if not ok and run and run["phase"] in ("researching", "scripting"):
         api("POST", f"/api/cc/runs/{run_id}/fail",
-            {"error": "Claude Code on the server stopped before finishing. Tap Find news to try again."})
+            {"error": f"Claude Code on the {RUNNER} stopped before finishing. Tap Find news to try again."})
 
 
 def x_recaptures() -> None:
@@ -115,7 +122,7 @@ def x_loop() -> None:
 
 
 def tick() -> None:
-    run = api("POST", "/api/cc/next")
+    run = api("POST", f"/api/cc/next?runner={RUNNER}")
     if run:
         q = run["request"]
         args = " ".join(f"{k}={q[k]}" for k in ("top", "hacks", "repos", "models", "workstation"))
@@ -126,7 +133,7 @@ def tick() -> None:
     done = handled()
     for r in api("GET", "/api/runs") or []:
         key = f"scripts:{r['id']}"
-        if r["phase"] == "scripting" and key not in done:
+        if r["phase"] == "scripting" and key not in done and r["request"].get("runner", "server") == RUNNER:
             mark(key)
             run_claude(r["id"], f"/recordly-pack scripts {r['id']}")
             return
@@ -134,8 +141,9 @@ def tick() -> None:
 
 def main() -> None:
     WORK.mkdir(parents=True, exist_ok=True)
-    say("Recordly runner started. Waiting for the app.")
-    threading.Thread(target=x_loop, daemon=True).start()   # X recaptures don't wait behind a Claude job
+    say(f"Recordly runner started on the {RUNNER}. Waiting for the app.")
+    if RUNNER == "server":
+        threading.Thread(target=x_loop, daemon=True).start()   # X recaptures don't wait behind a Claude job
     while True:
         try:
             tick()

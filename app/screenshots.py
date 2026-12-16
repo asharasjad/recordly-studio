@@ -76,23 +76,8 @@ def slug(text: str, n: int = 36) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:n] or "image"
 
 
-X_BLACK = (0, 0, 0)  # X's "Lights out" theme, not the embed's dim blue
-
-
 def is_x(url: str) -> bool:
     return bool(X_STATUS.match(url))
-
-
-def compose_card(png: bytes) -> Image.Image:
-    """An X post card, scaled up and centred under the top strip on X's black background."""
-    card = Image.open(io.BytesIO(png)).convert("RGB")
-    w = WIDTH - 80
-    card = card.resize((w, round(card.height * w / card.width)), Image.LANCZOS)
-    if card.height > HEIGHT - TOP - 80:
-        card = card.crop((0, 0, w, HEIGHT - TOP - 80))
-    canvas = Image.new("RGB", (WIDTH, HEIGHT), X_BLACK)
-    canvas.paste(card, (40, TOP + 60))
-    return canvas
 
 
 def compose(png: bytes) -> Image.Image:
@@ -249,24 +234,7 @@ INSPECT_JS = """
 }
 """ % repr(CONSENT_WORDS.pattern)
 
-# Restyles the X embed from its dim blue to X's black theme.
-X_BLACK_JS = """
-() => {
-  const blue = ['rgb(21, 32, 43)', 'rgb(25, 39, 52)', 'rgb(30, 39, 50)', 'rgb(16, 23, 30)'];
-  const line = ['rgb(56, 68, 77)', 'rgb(66, 83, 100)', 'rgb(61, 84, 102)'];
-  for (const el of [document.documentElement, document.body, ...document.querySelectorAll('body *')]) {
-    const cs = getComputedStyle(el);
-    if (blue.includes(cs.backgroundColor)) el.style.setProperty('background-color', '#000', 'important');
-    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
-      if (line.includes(cs['border' + side + 'Color'])) {
-        el.style.setProperty('border-' + side.toLowerCase() + '-color', 'rgb(47, 51, 54)', 'important');
-      }
-    }
-  }
-  document.documentElement.style.background = '#000';
-  document.body.style.background = '#000';
-}
-"""
+X_MOBILE_JS = Path(__file__).with_name("x_mobile.js").read_text(encoding="utf-8")
 
 
 def problem(info: dict) -> str | None:
@@ -309,14 +277,25 @@ class Screenshotter:
     def capture(self, url: str) -> bytes:
         """A PNG of the page. Raises Blocked when the page can't be used."""
         ctx = self._browser.new_context(viewport={"width": VIEW_W, "height": VIEW_H}, device_scale_factor=SCALE,
-                                        is_mobile=True, has_touch=True, user_agent=UA, color_scheme="dark",
-                                        locale="en-US", timezone_id="America/New_York",
+                                        is_mobile=not is_x(url), has_touch=True, user_agent=UA, color_scheme="dark",
+                                        locale="en-US", timezone_id="Europe/London" if is_x(url) else "America/New_York",
                                         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"})
         try:
             page = ctx.new_page()
             resp = page.goto(capture_url(url), wait_until="domcontentloaded", timeout=45000)
             if resp is not None and resp.status >= 400:
                 raise Blocked(f"the site answered {resp.status}")
+            if is_x(url):
+                # Render the public post at the phone viewport width.
+                card = page.locator("article").first
+                try:
+                    card.wait_for(timeout=15000)
+                except Exception:
+                    raise Blocked("the X post did not load (deleted or private?)")
+                page.wait_for_timeout(1500)
+                if not page.evaluate(X_MOBILE_JS):
+                    raise Blocked("X post could not fit a readable phone layout")
+                return page.screenshot(type="png")
             try:
                 page.wait_for_load_state("networkidle", timeout=8000)
             except Exception:
@@ -335,16 +314,6 @@ class Screenshotter:
                 page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:
                 pass
-            if is_x(url):
-                # The embed is a small card: wait for it (and its images), then shoot just the card.
-                card = page.locator("article").first
-                try:
-                    card.wait_for(timeout=15000)
-                except Exception:
-                    raise Blocked("the X post did not load (deleted or private?)")
-                page.evaluate(X_BLACK_JS)
-                page.wait_for_timeout(1500)
-                return card.screenshot(type="png")
             # Declining can reload the page, and some notices only show up once it settles.
             try:
                 page.wait_for_load_state("networkidle", timeout=6000)
@@ -386,7 +355,7 @@ def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log:
             if url not in cache:
                 try:
                     png = shooter.capture(url)
-                    cache[url] = compose_card(png) if is_x(url) else compose(png)
+                    cache[url] = compose(png)
                     log(f"Captured {url[:80]}")
                 except Exception as e:  # Blocked or a load error: try the next source
                     cache[url] = e
