@@ -115,6 +115,24 @@ def test_laptop_runs_wait_for_the_laptop(client):
     assert client.post("/api/cc/next?runner=phone", headers=H).status_code == 422
 
 
+def test_laptop_run_keeps_its_runner_and_a_page_link_stays_out_of_the_script(client):
+    run = client.post("/api/runs", json={"top": 1, "hacks": 1, "repos": 2, "workstation": 1, "runner": "laptop"},
+                      headers=H).json()
+    client.post("/api/cc/next?runner=laptop", headers=H)
+    body = stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1})
+    page = next(s for s in body["stories"] if s["title"] == "repo story 1")
+    page["repo_or_model_url"] = "https://ora-omni.github.io/"      # a project page, not a repo or model
+    r = client.post(f"/api/cc/stories?date=2026-12-03&run_id={run['id']}", json=body, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["request"]["runner"] == "laptop"                # the story list doesn't reset it to server
+    pack = client.get("/api/packs/2026-12-03", headers=H).json()
+    n = next(v["number"] for v in pack["videos"] if v.get("link") == "https://ora-omni.github.io/")
+    client.post(f"/api/runs/{run['id']}/approve-stories", json={"approved": [n]}, headers=H)
+    plain = dict(script(1), number=n)                                # a script with no link or CTA
+    sent = client.post(f"/api/cc/runs/{run['id']}/scripts", json={"videos": [plain]}, headers=H)
+    assert sent.status_code == 200, sent.text                       # empty link passes both checks
+
+
 def test_full_run(client):
     r = client.post("/api/cc/stories?date=2026-12-01",
                     json=stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}), headers=H)

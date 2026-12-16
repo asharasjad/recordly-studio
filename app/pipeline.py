@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from . import markdown, screenshots
 from .config import Config
 from .models import Run, ScriptSet, StoryList, Story, now_iso
-from .rules import check
+from .rules import GH_HF, check
 from .editorial import independent_page, is_hn, post_id, source_errors, voice_errors
 from .store import Store
 
@@ -209,11 +209,15 @@ class Pipeline:
             "notes": data.notes,
             "videos": [self._story_video(i + 1, s) for i, s in enumerate(stories)],
         }
-        fields = dict(request=data.request, pack_date=date, phase="storyReview", progress=0.4, error=None,
-                      step=f"{len(stories)} stories found. Review them on your phone.")
         existing = self.store.get_run(run_id) if run_id else None
         if run_id and not existing:
             raise ValueError("No such run.")
+        request = data.request
+        if existing:
+            # The story list doesn't say where it ran; keep the run's own runner so a laptop run is scripted on the laptop.
+            request = request.model_copy(update={"runner": existing.request.runner})
+        fields = dict(request=request, pack_date=date, phase="storyReview", progress=0.4, error=None,
+                      step=f"{len(stories)} stories found. Review them on your phone.")
         self.store.save_pack(pack)
         markdown.write_all(pack, self.store.pack_dir(date))
         if existing:
@@ -276,8 +280,13 @@ class Pipeline:
         problems = self.check_scripts(scripts)
         for v in chosen:
             n = v["number"]
-            if by_n[n].link != (v.get("link") or ""):
-                problems[n].append("Use exactly the approved link field, including an empty field.")
+            # Only a repo or model link is carried into a script (it drives the CTA); any other link stays empty.
+            approved = v.get("link") or ""
+            expected = approved if GH_HF.match(approved) else ""
+            if by_n[n].link != expected:
+                problems[n].append("Use exactly the approved repo or model link; leave it empty for any other link."
+                                   if approved and not expected else
+                                   "Use exactly the approved link field, including an empty field.")
             problems[n].extend(source_errors([b.source_url for b in by_n[n].beats],
                                [s["url"] for s in v["research"]["sources"]]))
         failed = [f"#{n} " + "; ".join(errors) for n, errors in problems.items() if errors]
