@@ -48,6 +48,7 @@ case "${1:-status}" in
     <key>RECORDLY_RUNNER</key><string>laptop</string>
     <key>RECORDLY_URL</key><string>$URL</string>
     <key>RECORDLY_WORK</key><string>$WORK</string>
+    <key>SSL_CERT_FILE</key><string>/etc/ssl/cert.pem</string>
     <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$(dirname "$PY"):/usr/bin:/bin</string>
   </dict>
   <key>WorkingDirectory</key><string>$WORK</string>
