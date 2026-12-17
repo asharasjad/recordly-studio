@@ -144,6 +144,62 @@ def default_brain() -> dict[str, Any]:
             "extra_blocked_domains": [],
             "extra_decline_selectors": [],
         },
+        "services": [
+            {
+                "id": "studio",
+                "name": "Recordly Studio",
+                "role": "Research, 4-beat scripts, beat screenshots & Content Brain",
+                "group": "pipeline",
+                "url": "",
+                "health_path": "/health",
+                "self": True,
+            },
+            {
+                "id": "batch",
+                "name": "Anal8icly Batch Agent",
+                "role": "Drive inbox, Whisper captions, ffmpeg SDR editing & draft handoff",
+                "group": "pipeline",
+                "url": "https://vmi3790942.taildde6c7.ts.net:8496",
+                "health_path": "/api/health",
+                "self": False,
+            },
+            {
+                "id": "anal8icly",
+                "name": "Anal8icly",
+                "role": "Scheduled publishing, Instant AutoDM & performance analytics",
+                "group": "pipeline",
+                "url": "https://vmi3790942.taildde6c7.ts.net",
+                "health_path": "/api/health",
+                "self": False,
+            },
+            {
+                "id": "webhook",
+                "name": "Meta Webhook Funnel",
+                "role": "Public Tailscale Funnel listener for instant Comment → DM pushes",
+                "group": "pipeline",
+                "url": "https://vmi3790942.taildde6c7.ts.net:8443",
+                "health_path": "/",
+                "self": False,
+            },
+            {
+                "id": "agentdaddy",
+                "name": "Agent Daddy Dashboard",
+                "role": "Server watchdog, daily backups & deployment monitor",
+                "group": "ops",
+                "url": "https://agentdaddy-dashboard.taildde6c7.ts.net",
+                "health_path": "/",
+                "self": False,
+            },
+            {
+                "id": "coolify",
+                "name": "Coolify",
+                "role": "Container builds, environment tokens & deployment logs",
+                "group": "ops",
+                "url": "http://vmi3790942.taildde6c7.ts.net:8000",
+                "health_path": "/",
+                "self": False,
+            },
+        ],
         "prompts": default_prompts(),
     }
 
@@ -228,7 +284,7 @@ class BrainStore:
 
     def reset_section(self, section: str) -> dict[str, Any]:
         defaults = default_brain()
-        if section not in ("news", "rules", "screenshots", "prompts"):
+        if section not in ("news", "rules", "screenshots", "prompts", "services"):
             raise ValueError(f"Unknown section: {section}")
         with self.store.lock:
             current = self.get_brain()

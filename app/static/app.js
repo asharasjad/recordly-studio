@@ -1,4 +1,5 @@
 import { ApiError, api, getToken, setToken } from "./api.js";
+import { renderOS } from "./views/os.js";
 import { openPlannerDrawer, renderPlanner } from "./views/planner.js";
 import { renderRuns } from "./views/runs.js";
 import { renderNews } from "./views/news.js";
@@ -7,6 +8,7 @@ import { renderScreenshots } from "./views/screenshots.js";
 import { renderTestBench } from "./views/testbench.js";
 
 const VIEWS = {
+  os: renderOS,
   planner: renderPlanner,
   runs: renderRuns,
   news: renderNews,
@@ -16,7 +18,7 @@ const VIEWS = {
 };
 
 const state = {
-  view: "planner",
+  view: "os",
   health: null,
   brain: null,
   planner: null,
@@ -138,8 +140,8 @@ const ctx = {
 };
 
 function currentRoute() {
-  const raw = (location.hash || "#planner").replace(/^#/, "").split("?")[0];
-  return VIEWS[raw] ? raw : "planner";
+  const raw = (location.hash || "#os").replace(/^#/, "").split("?")[0];
+  return VIEWS[raw] ? raw : "os";
 }
 
 function render() {
