@@ -259,13 +259,15 @@ class Pipeline:
         }
 
     @staticmethod
-    def check_scripts(scripts: ScriptSet, channel: str | None = None) -> dict[int, list[str]]:
+    def check_scripts(scripts: ScriptSet, channel: str | None = None,
+                      rule_cfg: dict | None = None) -> dict[int, list[str]]:
         channel = channel or scripts.channel
         results = {}
         hn = 0
         keywords: dict[str, int] = {}
         for v in scripts.videos:
-            issues = check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook, v.caption, channel).problems
+            issues = check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook, v.caption,
+                           channel, rule_cfg=rule_cfg).problems
             if v.cta and (kw := re.search(r'"([A-Z0-9]+)"', v.cta)):
                 if kw[1] in keywords:
                     issues.append(f"The comment keyword {kw[1]} is already used by video {keywords[kw[1]]}. Pick another.")

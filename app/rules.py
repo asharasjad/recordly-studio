@@ -45,11 +45,49 @@ class RuleReport:
         return not self.problems
 
 
+def _compile_word_list(words: list[str] | None, fallback: re.Pattern) -> re.Pattern:
+    if words is None:
+        return fallback
+    cleaned = [re.escape(w.strip()) for w in words if isinstance(w, str) and w.strip()]
+    if not cleaned:
+        return re.compile(r"(?!x)x")
+    return re.compile(r"\b(?:" + "|".join(cleaned) + r")\b", re.I)
+
+
+def _compile_opener_list(words: list[str] | None, fallback: re.Pattern) -> re.Pattern:
+    if words is None:
+        return fallback
+    cleaned = [re.escape(w.strip()) for w in words if isinstance(w, str) and w.strip()]
+    if not cleaned:
+        return re.compile(r"(?!x)x")
+    return re.compile(r"^\s*(?:" + "|".join(cleaned) + r")\b", re.I)
+
+
 def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", caption: str = "",
-          channel: str = "ai") -> RuleReport:
+          channel: str = "ai", rule_cfg: dict | None = None) -> RuleReport:
     """beats: [{say, source_url}, ...]; hook: the on-screen hook (checked when given).
     channel "vc" (@ashar.vc) bans the startup-guru words too, and its link can be any page viewers can
-    open or apply to, offered with 'Comment "KEYWORD" and I'll send you the link.'"""
+    open or apply to, offered with 'Comment "KEYWORD" and I'll send you the link.'
+    Optional rule_cfg overrides thresholds and word lists from BrainStore."""
+    cfg = rule_cfg or {}
+    beats_count = int(cfg.get("beats_count", 4))
+    min_words = int(cfg.get("min_words", 95))
+    max_words = int(cfg.get("max_words", 125))
+    max_sentence = int(cfg.get("max_sentence_words", 22))
+    first_max = int(cfg.get("first_sentence_max", FIRST_SENTENCE_MAX))
+    hook_max = int(cfg.get("hook_max", HOOK_MAX))
+    min_links = int(cfg.get("min_links", 2))
+    max_links = int(cfg.get("max_links", 4))
+    req_q = bool(cfg.get("require_question_beat4", True))
+    req_you = bool(cfg.get("require_second_person", True))
+    forbid_digits = bool(cfg.get("forbid_digits", True))
+    forbid_dashes = bool(cfg.get("forbid_dashes", True))
+
+    banned_re = _compile_word_list(cfg.get("banned_words"), BANNED_WORDS)
+    hype_re = _compile_word_list(cfg.get("hype_words"), HYPE)
+    vc_hype_re = _compile_word_list(cfg.get("vc_hype_words"), VC_HYPE)
+    filler_re = _compile_opener_list(cfg.get("filler_openers"), FILLER_OPENER)
+
     says = [b.get("say", "") for b in beats]
     joined = " ".join(says)
     words = len(joined.split())
@@ -64,36 +102,36 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", capt
         problems.extend(f"{field_name} · {issue}" for issue in voice_errors(text))
     if not any("Rewrite" in problem for problem in problems):
         problems.extend(voice_errors(joined))
-    if len(beats) != 4:
-        problems.append(f"needs exactly 4 beats, has {len(beats)}")
-    if words < 95:
-        problems.append(f"too short: {words} words (min 95)")
-    if words > 125:
-        problems.append(f"too long: {words} words (max 125)")
-    if longest > 22:
-        problems.append(f"a sentence has {longest} words (max 22)")
-    if digits:
+    if len(beats) != beats_count:
+        problems.append(f"needs exactly {beats_count} beats, has {len(beats)}")
+    if words < min_words:
+        problems.append(f"too short: {words} words (min {min_words})")
+    if words > max_words:
+        problems.append(f"too long: {words} words (max {max_words})")
+    if longest > max_sentence:
+        problems.append(f"a sentence has {longest} words (max {max_sentence})")
+    if forbid_digits and digits:
         problems.append(f"{digits} digit(s) in the Say lines; spell numbers out")
-    if dashes:
+    if forbid_dashes and dashes:
         problems.append(f"{dashes} dash(es) in the Say lines")
-    if not 2 <= links <= 4:
-        problems.append(f"{links} different links (needs 2 to 4)")
-    if not has_q or joined.count("?") != 1:
-        problems.append("beat 4 must contain one question")
+    if not min_links <= links <= max_links:
+        problems.append(f"{links} different links (needs {min_links} to {max_links})")
+    if req_q and (not has_q or joined.count("?") != 1):
+        problems.append(f"beat {beats_count} must contain one question")
     first = split_sentences(says[0])[0] if says and says[0].strip() else ""
-    if len(first.split()) > FIRST_SENTENCE_MAX:
-        problems.append(f"beat 1's first sentence has {len(first.split())} words (max {FIRST_SENTENCE_MAX}): lead with the hook")
-    if FILLER_OPENER.match(first):
+    if len(first.split()) > first_max:
+        problems.append(f"beat 1's first sentence has {len(first.split())} words (max {first_max}): lead with the hook")
+    if filler_re.match(first):
         problems.append("beat 1 opens with a filler word (So, Okay, Hey, Today, Welcome): start on the news")
-    if joined.strip() and not YOU.search(joined):
+    if req_you and joined.strip() and not YOU.search(joined):
         problems.append('never talks to the viewer: say "you" or "your" at least once')
-    hype = sorted({m.group(0).lower() for m in HYPE.finditer(joined)}
-                  | ({m.group(0).lower() for m in VC_HYPE.finditer(f"{hook} {joined} {caption}")} if channel == "vc" else set()))
+    hype = sorted({m.group(0).lower() for m in hype_re.finditer(joined)}
+                  | ({m.group(0).lower() for m in vc_hype_re.finditer(f"{hook} {joined} {caption}")} if channel == "vc" else set()))
     if hype:
         problems.append("hype words: " + ", ".join(hype) + " (use the concrete fact instead)")
-    if hook and len(hook) > HOOK_MAX:
-        problems.append(f"the on-screen hook is {len(hook)} characters (max {HOOK_MAX})")
-    bad = sorted({m.group(0).lower() for m in BANNED_WORDS.finditer(joined)})
+    if hook and len(hook) > hook_max:
+        problems.append(f"the on-screen hook is {len(hook)} characters (max {hook_max})")
+    bad = sorted({m.group(0).lower() for m in banned_re.finditer(joined)})
     if bad:
         problems.append("mentions " + ", ".join(bad) + " (never talk about posts, likes, views or going viral)")
     needs_cta = bool(link and GH_HF.match(link))
