@@ -82,6 +82,8 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", capt
     req_you = bool(cfg.get("require_second_person", True))
     forbid_digits = bool(cfg.get("forbid_digits", True))
     forbid_dashes = bool(cfg.get("forbid_dashes", True))
+    check_cues = bool(cfg.get("check_editorial_cues", True))
+    check_pivots = bool(cfg.get("check_contrast_pivots", True))
 
     banned_re = _compile_word_list(cfg.get("banned_words"), BANNED_WORDS)
     hype_re = _compile_word_list(cfg.get("hype_words"), HYPE)
@@ -99,9 +101,9 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", capt
     has_q = "?" in last
     problems: list[str] = []
     for field_name, text in [("Hook",hook),("Caption",caption), *[(f"Beat {i}",t) for i,t in enumerate(says,1)]]:
-        problems.extend(f"{field_name} · {issue}" for issue in voice_errors(text))
+        problems.extend(f"{field_name} · {issue}" for issue in voice_errors(text, check_cues=check_cues, check_pivots=check_pivots))
     if not any("Rewrite" in problem for problem in problems):
-        problems.extend(voice_errors(joined))
+        problems.extend(voice_errors(joined, check_cues=check_cues, check_pivots=check_pivots))
     if len(beats) != beats_count:
         problems.append(f"needs exactly {beats_count} beats, has {len(beats)}")
     if words < min_words:

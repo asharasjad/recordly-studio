@@ -34,7 +34,7 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     store = Store(cfg.data_dir)
     brain = BrainStore(store)
     kwargs = {"shooter_factory": shooter_factory} if shooter_factory else {}
-    pipeline = Pipeline(cfg, store, **kwargs)
+    pipeline = Pipeline(cfg, store, brain=brain, **kwargs)
 
     app = FastAPI(title="Recordly Studio", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.pipeline, app.state.store, app.state.brain = pipeline, store, brain
@@ -330,15 +330,22 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         try:
             with pipeline._lock:
                 with pipeline.shooter_factory() as shooter:
-                    png = shooter.shoot(url)
-            img = screenshots.compose(png) if top_strip == screenshots.TOP else _compose_custom(png, top_strip)
+                    try:
+                        png = shooter.capture(url, shot_cfg=shot_cfg)
+                    except TypeError:
+                        png = shooter.capture(url)
+            img = screenshots.compose(png, top_strip=top_strip)
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=quality)
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
             return {
                 "ok": True,
                 "url": url,
-                "capture_url": screenshots.capture_url(url),
+                "capture_url": screenshots.capture_url(
+                    url,
+                    x_theme=str(shot_cfg.get("x_theme", "dark")),
+                    prefer_x_embed=bool(shot_cfg.get("prefer_x_embed", True)),
+                ),
                 "is_x": screenshots.is_x(url),
                 "width": img.width,
                 "height": img.height,

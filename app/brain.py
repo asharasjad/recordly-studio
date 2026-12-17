@@ -93,15 +93,36 @@ def default_prompts() -> dict[str, str]:
     return {key: _read_prompt_file(fname) for key, (_, fname) in PROMPT_FILES.items()}
 
 
+DEFAULT_DISCOVER_AI = {
+    "top": '(OpenAI OR Anthropic OR DeepMind OR Gemini OR Claude OR ChatGPT OR Nvidia OR xAI OR Grok OR "Meta AI" OR Apple OR Microsoft) min_faves:500',
+    "hack": '(breach OR breached OR hacked OR ransomware OR vulnerability OR CVE OR exploit OR "data leak" OR malware OR "zero-day") min_faves:150',
+    "repo": '("github.com" OR "open source" OR "open-source") (AI OR LLM OR agent OR tool) min_faves:300',
+    "model": '("huggingface.co" OR "open weights" OR "open-weight" OR "open model" OR "open source model") min_faves:150',
+    "workstation": '("run locally" OR "local LLM" OR "llama.cpp" OR Ollama OR MLX OR "Mac Studio" OR "RTX 5090" OR "tokens/s" OR "tok/s" OR homelab) min_faves:150',
+}
+
+DEFAULT_DISCOVER_VC = {
+    "funding": '("raised" OR "Series A" OR "Series B" OR "seed round" OR "led by" OR valuation OR unicorn OR "down round") (startup OR founders OR VC) min_faves:200',
+    "funding_vcs": '(a16z OR Sequoia OR "Y Combinator" OR "Founders Fund" OR Benchmark OR Accel OR Lightspeed OR "new fund") min_faves:200',
+    "exit": '(acquired OR acquisition OR IPO OR "S-1" OR "shutting down" OR layoffs OR acquihire) startup min_faves:200',
+    "growth": '("ARR" OR "MRR" OR bootstrapped OR "startup idea" OR "request for startups" OR "underserved market") min_faves:150',
+    "playbook": '("YC application" OR accelerator OR grant OR "pitch deck" OR "fundraising advice" OR "cold email" OR "go to market") founders min_faves:100',
+}
+
+
 def default_brain() -> dict[str, Any]:
     return {
         "news": {
             "default_runner": "laptop",
+            "claude_model": "",
+            "x_search_limit": 40,
             "prefer_live_x": True,
             "max_hn_per_pack": 1,
             "min_x_posts_per_video": 3,
             "ai_split": {"top": 5, "hacks": 7, "repos": 7, "models": 0, "workstation": 5},
             "vc_split": {"funding": 6, "exits": 3, "growth": 7, "playbooks": 5},
+            "discover_ai": dict(DEFAULT_DISCOVER_AI),
+            "discover_vc": dict(DEFAULT_DISCOVER_VC),
             "focus_presets": [
                 "Local AI, open-weight models, and agent coding tools",
                 "Developer repos with high GitHub momentum this week",
@@ -122,6 +143,8 @@ def default_brain() -> dict[str, Any]:
             "require_second_person": True,
             "forbid_digits": True,
             "forbid_dashes": True,
+            "check_editorial_cues": True,
+            "check_contrast_pivots": True,
             "banned_words": list(DEFAULT_BANNED_WORDS),
             "hype_words": list(DEFAULT_HYPE_WORDS),
             "vc_hype_words": list(DEFAULT_VC_HYPE_WORDS),

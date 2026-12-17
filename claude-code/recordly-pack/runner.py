@@ -68,13 +68,48 @@ def mark(key: str) -> None:
     STATE.write_text(json.dumps(sorted(done)[-500:]))
 
 
+PROMPT_MAP = {
+    "research_ai": "research.md",
+    "scripts_ai": "scripts.md",
+    "research_vc": "research-vc.md",
+    "scripts_vc": "scripts-vc.md",
+    "skill": "SKILL.md",
+}
+
+
+def sync_brain() -> dict:
+    """Pull live prompt directives and model settings from Recordly Studio before each job."""
+    brain = api("GET", "/api/cc/brain")
+    if not isinstance(brain, dict):
+        return {}
+    prompts = brain.get("prompts") or {}
+    synced = 0
+    for key, filename in PROMPT_MAP.items():
+        text = prompts.get(key)
+        if isinstance(text, str) and text.strip():
+            dest = HERE / filename
+            try:
+                if not dest.exists() or dest.read_text(encoding="utf-8") != text:
+                    dest.write_text(text, encoding="utf-8")
+                    synced += 1
+            except OSError as e:
+                say(f"brain sync: could not write {filename}: {e}")
+    if synced:
+        say(f"brain sync: updated {synced} prompt file(s) from Studio.")
+    return brain
+
+
 def run_claude(run_id: str, prompt: str) -> None:
     job = WORK / run_id
     job.mkdir(parents=True, exist_ok=True)
-    say(f"{run_id}: starting Claude Code: {prompt}")
+    brain = sync_brain()
+    model = str((brain.get("news") or {}).get("claude_model") or "").strip()
+    say(f"{run_id}: starting Claude Code{f' ({model})' if model else ''}: {prompt}")
     prompt += (f"\n\nYou are running unattended. Call the helper exactly as `{HELPER} …` (written out in full, "
                f"not $H). Write your JSON files in the current directory.")
     cmd = [CLAUDE, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", *TOOLS]
+    if model:
+        cmd.extend(["--model", model])
     try:
         with open(job / "claude.log", "a") as log:
             res = subprocess.run(cmd, cwd=job, stdout=log, stderr=subprocess.STDOUT,

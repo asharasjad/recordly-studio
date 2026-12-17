@@ -28,12 +28,16 @@ _PIVOT = re.compile(r"""(?:
 )""", re.I | re.X)
 
 
-def voice_errors(text: str) -> list[str]:
+def voice_errors(text: str, check_cues: bool = True, check_pivots: bool = True) -> list[str]:
     normal = unicodedata.normalize("NFKC", text).translate(str.maketrans("’‘ʼ‐‑–—", "'''    "))
     normal = re.sub(r"\s+", " ", normal).strip()
     problems = []
-    for pattern, hint in [(_CUES, "Start with the fact, person, number or action"),
-                          (_PIVOT, "State the fact directly without a contrast formula")]:
+    checks = []
+    if check_cues:
+        checks.append((_CUES, "Start with the fact, person, number or action"))
+    if check_pivots:
+        checks.append((_PIVOT, "State the fact directly without a contrast formula"))
+    for pattern, hint in checks:
         hit = pattern.search(normal)
         if hit:
             problems.append(f'{hint}. Rewrite “{hit.group().strip()}”.')

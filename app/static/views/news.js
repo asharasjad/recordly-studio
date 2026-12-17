@@ -1,6 +1,7 @@
 import { api, esc } from "../api.js";
 
 let activePrompt = "research_ai";
+let activeDiscoverCh = "ai";
 
 export function renderNews(container, ctx) {
   const brain = ctx.state.brain;
@@ -10,12 +11,15 @@ export function renderNews(container, ctx) {
   }
   const n = brain.news;
   const prompts = brain.prompts || {};
+  const discoverAi = n.discover_ai || {};
+  const discoverVc = n.discover_vc || {};
+  const discoverObj = activeDiscoverCh === "vc" ? discoverVc : discoverAi;
 
   container.innerHTML = `
     <div class="page-head">
       <div>
         <h1 class="page-title">News Engine</h1>
-        <p class="page-sub">Control how Recordly discovers stories on X, enforces source rules, and splits categories across channels.</p>
+        <p class="page-sub">Control how Recordly discovers stories on X, which Claude model runs, and the live research prompts.</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-ghost" type="button" id="news-reset">Reset defaults</button>
@@ -28,8 +32,8 @@ export function renderNews(container, ctx) {
         <div class="panel stack-md">
           <div class="panel-head">
             <div>
-              <h2 class="panel-title">Discovery &amp; source rules</h2>
-              <p class="panel-sub">Defaults sent to Claude Code when researching stories.</p>
+              <h2 class="panel-title">Runner, model &amp; source rules</h2>
+              <p class="panel-sub">Synced live to your laptop and server runners before every job.</p>
             </div>
           </div>
 
@@ -37,32 +41,46 @@ export function renderNews(container, ctx) {
             <label class="field">
               <span>Default runner</span>
               <select id="ne-runner">
-                <option value="laptop" ${n.default_runner === "laptop" ? "selected" : ""}>Laptop (live X search)</option>
+                <option value="laptop" ${n.default_runner === "laptop" ? "selected" : ""}>Laptop (live X)</option>
                 <option value="server" ${n.default_runner === "server" ? "selected" : ""}>Server (public feed)</option>
               </select>
             </label>
             <label class="field">
-              <span>Min X posts per video</span>
-              <input type="number" id="ne-min-x" min="0" max="4" value="${n.min_x_posts_per_video ?? 3}" />
+              <span>Claude Code model</span>
+              <input type="text" id="ne-model" list="ne-model-list" placeholder="Default CLI model" value="${esc(n.claude_model || "")}" />
+              <datalist id="ne-model-list">
+                <option value=""></option>
+                <option value="claude-sonnet-4-6"></option>
+                <option value="claude-opus-4-6"></option>
+                <option value="sonnet"></option>
+                <option value="opus"></option>
+              </datalist>
             </label>
           </div>
 
-          <div class="grid-2">
+          <div class="grid-3">
             <label class="field">
-              <span>Max Hacker News links per pack</span>
+              <span>Min X posts / video</span>
+              <input type="number" id="ne-min-x" min="0" max="4" value="${n.min_x_posts_per_video ?? 3}" />
+            </label>
+            <label class="field">
+              <span>Max HN / pack</span>
               <input type="number" id="ne-max-hn" min="0" max="10" value="${n.max_hn_per_pack ?? 1}" />
             </label>
-            <div class="field" style="justify-content:flex-end;">
-              <label class="toggle-row" style="border:none;padding:6px 0;">
-                <span>Lead with live X search</span>
-                <input type="checkbox" id="ne-live-x" ${n.prefer_live_x ? "checked" : ""} />
-              </label>
-            </div>
+            <label class="field">
+              <span>Max X searches / job</span>
+              <input type="number" id="ne-xlimit" min="5" max="100" value="${n.x_search_limit ?? 40}" />
+            </label>
           </div>
+
+          <label class="toggle-row" style="border:none;padding:2px 0;">
+            <span>Lead with live X search (Agent Reach)</span>
+            <input type="checkbox" id="ne-live-x" ${n.prefer_live_x ? "checked" : ""} />
+          </label>
 
           <label class="field">
             <span>X discovery notes</span>
-            <textarea id="ne-notes" rows="3">${esc(n.x_discovery_notes || "")}</textarea>
+            <textarea id="ne-notes" rows="2">${esc(n.x_discovery_notes || "")}</textarea>
           </label>
 
           <label class="field">
@@ -109,8 +127,33 @@ export function renderNews(container, ctx) {
       <div class="panel stack-md">
         <div class="row-between" style="flex-wrap:wrap;">
           <div>
+            <h2 class="panel-title">Live X discovery seed queries</h2>
+            <p class="panel-sub">Run by <code>recordly.py x discover</code> at the start of every research job.</p>
+          </div>
+          <div class="tabs">
+            <button class="tab ${activeDiscoverCh === "ai" ? "active" : ""}" data-dch="ai" type="button">@asharasjad queries</button>
+            <button class="tab ${activeDiscoverCh === "vc" ? "active" : ""}" data-dch="vc" type="button">@ashar.vc queries</button>
+          </div>
+        </div>
+        <div class="stack-sm">
+          ${Object.entries(discoverObj)
+            .map(
+              ([cat, q]) => `
+            <label class="field">
+              <span class="mono">${esc(cat)}</span>
+              <input type="text" class="mono" style="font-size:12px;" data-discover-key="${esc(cat)}" value="${esc(q)}" />
+            </label>
+          `,
+            )
+            .join("")}
+        </div>
+      </div>
+
+      <div class="panel stack-md">
+        <div class="row-between" style="flex-wrap:wrap;">
+          <div>
             <h2 class="panel-title">Research directives</h2>
-            <p class="panel-sub">Editable prompt instructions read by the runner via <code>/api/cc/brain</code>.</p>
+            <p class="panel-sub">Synced automatically to the runner before each job via <code>/api/cc/brain</code>.</p>
           </div>
           <div class="row">
             <div class="tabs">
@@ -126,9 +169,25 @@ export function renderNews(container, ctx) {
     </div>
   `;
 
+  const stashDiscover = () => {
+    const target = activeDiscoverCh === "vc" ? n.discover_vc : n.discover_ai;
+    container.querySelectorAll("[data-discover-key]").forEach((inp) => {
+      target[inp.dataset.discoverKey] = inp.value.trim();
+    });
+  };
+
+  container.querySelectorAll("[data-dch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stashDiscover();
+      ctx.state.brain.prompts[activePrompt] = container.querySelector("#ne-prompt-editor").value;
+      activeDiscoverCh = btn.dataset.dch;
+      renderNews(container, ctx);
+    });
+  });
+
   container.querySelectorAll("[data-pkey]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      // Stash unsaved edits into state before switching tab
+      stashDiscover();
       ctx.state.brain.prompts[activePrompt] = container.querySelector("#ne-prompt-editor").value;
       activePrompt = btn.dataset.pkey;
       renderNews(container, ctx);
@@ -136,11 +195,14 @@ export function renderNews(container, ctx) {
   });
 
   container.querySelector("#news-save")?.addEventListener("click", async () => {
+    stashDiscover();
     const promptVal = container.querySelector("#ne-prompt-editor").value;
     ctx.state.brain.prompts[activePrompt] = promptVal;
     const patch = {
       news: {
         default_runner: container.querySelector("#ne-runner").value,
+        claude_model: container.querySelector("#ne-model").value.trim(),
+        x_search_limit: Number(container.querySelector("#ne-xlimit").value || 40),
         prefer_live_x: container.querySelector("#ne-live-x").checked,
         max_hn_per_pack: Number(container.querySelector("#ne-max-hn").value || 1),
         min_x_posts_per_video: Number(container.querySelector("#ne-min-x").value || 3),
@@ -163,6 +225,8 @@ export function renderNews(container, ctx) {
           growth: Number(container.querySelector("#vc-growth").value || 0),
           playbooks: Number(container.querySelector("#vc-playbooks").value || 0),
         },
+        discover_ai: { ...n.discover_ai },
+        discover_vc: { ...n.discover_vc },
       },
       prompts: {
         ...ctx.state.brain.prompts,
@@ -171,7 +235,7 @@ export function renderNews(container, ctx) {
     try {
       const res = await api("PUT", "/api/brain", patch);
       ctx.state.brain = res.brain;
-      ctx.toast("News Engine saved", "ok");
+      ctx.toast("News Engine saved (live on next run)", "ok");
     } catch (err) {
       ctx.toast(err.message, "err");
     }

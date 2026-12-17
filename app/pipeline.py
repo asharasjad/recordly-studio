@@ -55,13 +55,17 @@ class Busy(Exception):
 
 
 class Pipeline:
-    def __init__(self, cfg: Config, store: Store, shooter_factory=screenshots.Screenshotter):
+    def __init__(self, cfg: Config, store: Store, shooter_factory=screenshots.Screenshotter, brain=None):
         self.cfg = cfg
         self.store = store
         self.shooter_factory = shooter_factory
+        self.brain = brain
         self._worker: threading.Thread | None = None
         self._lock = threading.Lock()
         self._mark_interrupted()
+
+    def _brain(self) -> dict:
+        return self.brain.get_brain() if self.brain is not None else {}
 
     # ---------- helpers ----------
     def _today(self) -> str:
@@ -121,16 +125,18 @@ class Pipeline:
         order = int(name.split("-")[0]) if name[:2].isdigit() else 1
         it = {"order": order, "video": video, "beat": beat, "label": label or b.get("source_label", ""), "url": url}
         taken = datetime.strptime(date[:10], "%Y-%m-%d").replace(hour=9)
+        shot_cfg = self._brain().get("screenshots") or {}
         with self._lock:
             if png is not None:
                 name = f"{order:02d}-video{video:02d}-beat{beat}-{screenshots.slug(it['label'])}.jpg"
-                img = screenshots.as_is(png) if exact else screenshots.compose(png)
+                img = screenshots.as_is(png) if exact else screenshots.compose(png, top_strip=int(shot_cfg.get("top_strip_px", screenshots.TOP)))
                 screenshots.save_jpeg(img, self.store.pack_dir(date) / "images" / name,
-                                      taken + timedelta(minutes=order))
+                                      taken + timedelta(minutes=order), quality=int(shot_cfg.get("jpeg_quality", 88)))
                 names = [name]
             else:
                 names = screenshots.capture_beats([it], self.store.pack_dir(date) / "images", taken,
-                                                  lambda m: None, self.shooter_factory, save_failed=False)
+                                                  lambda m: None, self.shooter_factory, save_failed=False,
+                                                  shot_cfg=shot_cfg)
         if it.get("failed"):
             return {"ok": False, "problem": it.get("problem") or "capture failed", "image": b["image"]}
         old = self.store.pack_dir(date) / b["image"]
@@ -205,10 +211,17 @@ class Pipeline:
             raise ValueError(f"{who} stories use the categories {', '.join(allowed)}, not {', '.join(wrong)}.")
         date = pack_key(date or self._today(), channel)
         stories = sorted(data.stories, key=lambda s: CATEGORY_ORDER.index(s.category))
-        if sum(is_hn(src.url) for story in stories for src in story.sources) > 1:
-            raise ValueError("Use at most one Hacker News discussion across the pack. Find the original source.")
+        news_cfg = self._brain().get("news") or {}
+        rule_cfg = self._brain().get("rules") or {}
+        max_hn = int(news_cfg.get("max_hn_per_pack", 1))
+        if sum(is_hn(src.url) for story in stories for src in story.sources) > max_hn:
+            raise ValueError(f"Use at most {max_hn} Hacker News discussion(s) across the pack. Find the original source.")
         for i, story in enumerate(stories,1):
-            if errors := voice_errors(story.hook):
+            if errors := voice_errors(
+                story.hook,
+                check_cues=bool(rule_cfg.get("check_editorial_cues", True)),
+                check_pivots=bool(rule_cfg.get("check_contrast_pivots", True)),
+            ):
                 raise ValueError(f"Story {i} hook · {errors[0]}")
             if not any(independent_page(src.url) for src in story.sources):
                 raise ValueError(f"Story {i} needs a separate primary source or original reporting.")
@@ -295,7 +308,10 @@ class Pipeline:
         if missing:
             raise ValueError(f"Missing scripts for approved stories: {missing}")
         channel = run.request.channel
-        problems = self.check_scripts(scripts, channel)
+        b = self._brain()
+        rule_cfg = b.get("rules") or None
+        news_cfg = b.get("news") or {}
+        problems = self.check_scripts(scripts, channel, rule_cfg=rule_cfg)
         for v in chosen:
             n = v["number"]
             # Only a repo or model link (@asharasjad), or a page to open or apply to (@ashar.vc), is carried
@@ -306,9 +322,10 @@ class Pipeline:
                 problems[n].append("Use exactly the approved repo or model link; leave it empty for any other link."
                                    if approved and not expected else
                                    "Use exactly the approved link field, including an empty field.")
+            min_x = 1 if channel == "vc" else int(news_cfg.get("min_x_posts_per_video", 3))
             problems[n].extend(source_errors([b.source_url for b in by_n[n].beats],
                                [s["url"] for s in v["research"]["sources"]],
-                               min_posts=1 if channel == "vc" else 3))
+                               min_posts=min_x))
         failed = [f"#{n} " + "; ".join(errors) for n, errors in problems.items() if errors]
         if failed:
             raise ValueError("Fix scripts before capture. " + " | ".join(failed)[:1600])
@@ -390,7 +407,8 @@ class Pipeline:
             screenshots.capture_beats([{"order": order, "video": video, "beat": beat,
                                         "label": b.get("source_label", ""), "url": b["source_url"]}],
                                       self.store.pack_dir(date) / "images", base, lambda m: None,
-                                      self.shooter_factory, save_failed=False)
+                                      self.shooter_factory, save_failed=False,
+                                      shot_cfg=self._brain().get("screenshots") or {})
         self._start(job)
         return "server"
 
@@ -411,7 +429,7 @@ class Pipeline:
                     refs.append(b)
             base = datetime.strptime(run.pack_date[:10], "%Y-%m-%d").replace(hour=9)
             names = screenshots.capture_beats(items, self.store.pack_dir(run.pack_date) / "images", base, log,
-                                              self.shooter_factory)
+                                              self.shooter_factory, shot_cfg=self._brain().get("screenshots") or {})
             swapped, failed = 0, 0
             for it, b, name in zip(items, refs, names):
                 b["image"] = f"images/{name}"

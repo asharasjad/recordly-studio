@@ -65,10 +65,11 @@ class Blocked(Exception):
     """The page can't be used as a screenshot (bot check, error, cookie wall, not English)."""
 
 
-def capture_url(url: str) -> str:
+def capture_url(url: str, x_theme: str = "dark", prefer_x_embed: bool = True) -> str:
     m = X_STATUS.match(url)
-    if m:
-        return f"https://platform.twitter.com/embed/Tweet.html?id={m.group(3)}&theme=dark&dnt=true&lang=en"
+    if m and prefer_x_embed:
+        theme = "light" if x_theme == "light" else "dark"
+        return f"https://platform.twitter.com/embed/Tweet.html?id={m.group(3)}&theme={theme}&dnt=true&lang=en"
     return url
 
 
@@ -80,13 +81,14 @@ def is_x(url: str) -> bool:
     return bool(X_STATUS.match(url))
 
 
-def compose(png: bytes) -> Image.Image:
+def compose(png: bytes, top_strip: int = TOP) -> Image.Image:
+    top = max(0, min(int(top_strip), 600))
     shot = Image.open(io.BytesIO(png)).convert("RGB")
     if shot.width != WIDTH:
         shot = shot.resize((WIDTH, round(shot.height * WIDTH / shot.width)), Image.LANCZOS)
     bg = shot.getpixel((6, 6))
     canvas = Image.new("RGB", (WIDTH, HEIGHT), bg)
-    canvas.paste(shot.crop((0, 0, WIDTH, HEIGHT - TOP)), (0, TOP))
+    canvas.paste(shot.crop((0, 0, WIDTH, max(1, HEIGHT - top))), (0, top))
     return canvas
 
 
@@ -123,7 +125,7 @@ def placeholder(url: str, reason: str) -> Image.Image:
     return img
 
 
-def save_jpeg(img: Image.Image, path: Path, taken: datetime) -> None:
+def save_jpeg(img: Image.Image, path: Path, taken: datetime, quality: int = 88) -> None:
     exif = Image.Exif()
     stamp = taken.strftime("%Y:%m:%d %H:%M:%S")
     exif[306] = stamp
@@ -131,7 +133,7 @@ def save_jpeg(img: Image.Image, path: Path, taken: datetime) -> None:
     sub[0x9003] = stamp
     sub[0x9004] = stamp
     path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(path, "JPEG", quality=88, exif=exif)
+    img.save(path, "JPEG", quality=max(50, min(int(quality), 100)), exif=exif)
 
 
 DECLINE_JS = """
@@ -274,18 +276,31 @@ class Screenshotter:
             if self._pw:
                 self._pw.stop()
 
-    def capture(self, url: str) -> bytes:
+    def capture(self, url: str, shot_cfg: dict | None = None) -> bytes:
         """A PNG of the page. Raises Blocked when the page can't be used."""
+        cfg = shot_cfg or {}
+        extra_domains = [d.strip().lower() for d in (cfg.get("extra_blocked_domains") or []) if isinstance(d, str) and d.strip()]
+        if extra_domains:
+            from urllib.parse import urlsplit
+            host = (urlsplit(url).hostname or "").lower()
+            if any(host == d or host.endswith("." + d) for d in extra_domains):
+                raise Blocked(f"domain {host} is in your blocked domains list")
+        x_theme = "light" if cfg.get("x_theme") == "light" else "dark"
+        prefer_x = bool(cfg.get("prefer_x_embed", True))
+        decline_cookies = bool(cfg.get("decline_cookies", True))
+        hide_notices = bool(cfg.get("hide_notices", True))
+        extra_sels = [s.strip() for s in (cfg.get("extra_decline_selectors") or []) if isinstance(s, str) and s.strip()]
+
         ctx = self._browser.new_context(viewport={"width": VIEW_W, "height": VIEW_H}, device_scale_factor=SCALE,
-                                        is_mobile=not is_x(url), has_touch=True, user_agent=UA, color_scheme="dark",
+                                        is_mobile=not is_x(url), has_touch=True, user_agent=UA, color_scheme=x_theme,
                                         locale="en-US", timezone_id="Europe/London" if is_x(url) else "America/New_York",
                                         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"})
         try:
             page = ctx.new_page()
-            resp = page.goto(capture_url(url), wait_until="domcontentloaded", timeout=45000)
+            resp = page.goto(capture_url(url, x_theme=x_theme, prefer_x_embed=prefer_x), wait_until="domcontentloaded", timeout=45000)
             if resp is not None and resp.status >= 400:
                 raise Blocked(f"the site answered {resp.status}")
-            if is_x(url):
+            if is_x(url) and prefer_x:
                 # Render the public post at the phone viewport width.
                 card = page.locator("article").first
                 try:
@@ -300,16 +315,22 @@ class Screenshotter:
                 page.wait_for_load_state("networkidle", timeout=8000)
             except Exception:
                 pass
-            for _ in range(3):
-                clicked = 0
-                for frame in list(page.frames):
-                    try:
-                        clicked += frame.evaluate(DECLINE_JS)
-                    except Exception:
-                        pass
-                page.wait_for_timeout(1500)
-                if not clicked:
-                    break
+            if decline_cookies:
+                for _ in range(3):
+                    clicked = 0
+                    for frame in list(page.frames):
+                        try:
+                            clicked += frame.evaluate(DECLINE_JS)
+                            if extra_sels:
+                                clicked += frame.evaluate(
+                                    "(sels) => { let n = 0; for (const s of sels) for (const b of document.querySelectorAll(s)) { try { b.click(); n++; } catch {} } return n; }",
+                                    extra_sels,
+                                )
+                        except Exception:
+                            pass
+                    page.wait_for_timeout(1500)
+                    if not clicked:
+                        break
             try:
                 page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:
@@ -320,10 +341,11 @@ class Screenshotter:
             except Exception:
                 pass
             page.wait_for_timeout(1500)
-            for _ in range(2):
-                page.evaluate(UNBLOCK_JS)
-                page.evaluate(ADS_JS)
-                page.wait_for_timeout(1200)
+            if hide_notices:
+                for _ in range(2):
+                    page.evaluate(UNBLOCK_JS)
+                    page.evaluate(ADS_JS)
+                    page.wait_for_timeout(1200)
             why = problem(page.evaluate(INSPECT_JS))
             if why:
                 raise Blocked(why)
@@ -341,21 +363,28 @@ class Screenshotter:
 
 
 def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log: Log,
-                  shooter_factory=Screenshotter, save_failed: bool = True) -> list[str]:
+                  shooter_factory=Screenshotter, save_failed: bool = True,
+                  shot_cfg: dict | None = None) -> list[str]:
     """items: [{order, video, beat, label, url, fallbacks?: [{url, label}]}] in final order.
 
     Tries each beat's url, then its fallbacks, until one gives a usable screenshot. Sets on each
     item: used_url / used_label (what was captured) and problem (why the first choice failed, or
     why every source failed). Returns the saved file names.
     """
+    cfg = shot_cfg or {}
+    top_strip = int(cfg.get("top_strip_px", TOP))
+    quality = int(cfg.get("jpeg_quality", 88))
     cache: dict[str, Image.Image | Exception] = {}
     names: list[str] = []
     with shooter_factory() as shooter:
         def shot(url: str):
             if url not in cache:
                 try:
-                    png = shooter.capture(url)
-                    cache[url] = compose(png)
+                    try:
+                        png = shooter.capture(url, shot_cfg=cfg)
+                    except TypeError:
+                        png = shooter.capture(url)
+                    cache[url] = compose(png, top_strip=top_strip)
                     log(f"Captured {url[:80]}")
                 except Exception as e:  # Blocked or a load error: try the next source
                     cache[url] = e
@@ -384,6 +413,6 @@ def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log:
                     continue
                 img = placeholder(it["url"], first_problem or "unknown error")
             it["problem"] = first_problem
-            save_jpeg(img, images_dir / name, base_time + timedelta(minutes=it["order"]))
+            save_jpeg(img, images_dir / name, base_time + timedelta(minutes=it["order"]), quality=quality)
             names.append(name)
     return names

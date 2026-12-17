@@ -97,6 +97,14 @@ export function renderVoice(container, ctx) {
               <span>Talk directly to viewer (“you” / “your”)</span>
               <input type="checkbox" id="r-you" ${r.require_second_person ? "checked" : ""} />
             </label>
+            <label class="toggle-row">
+              <span>Block AI framing cues (“here's what”, “the catch”, “let that sink in”…)</span>
+              <input type="checkbox" id="r-cues" ${r.check_editorial_cues !== false ? "checked" : ""} />
+            </label>
+            <label class="toggle-row">
+              <span>Block contrast formulas (“it's X, not Y”, “not just X, but Y”)</span>
+              <input type="checkbox" id="r-pivots" ${r.check_contrast_pivots !== false ? "checked" : ""} />
+            </label>
           </div>
           <div class="stack-sm">
             <label class="field"><span>Repo CTA</span><input type="text" id="r-cta-repo" value="${esc(r.cta_repo)}" /></label>
@@ -187,6 +195,8 @@ export function renderVoice(container, ctx) {
         forbid_dashes: container.querySelector("#r-dashes").checked,
         require_question_beat4: container.querySelector("#r-question").checked,
         require_second_person: container.querySelector("#r-you").checked,
+        check_editorial_cues: container.querySelector("#r-cues").checked,
+        check_contrast_pivots: container.querySelector("#r-pivots").checked,
         cta_repo: container.querySelector("#r-cta-repo").value.trim(),
         cta_model: container.querySelector("#r-cta-model").value.trim(),
         cta_link: container.querySelector("#r-cta-link").value.trim(),

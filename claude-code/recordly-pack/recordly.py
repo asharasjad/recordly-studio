@@ -131,10 +131,19 @@ def check_links(urls):
         return []
 
 
-def use_search() -> bool:
+def fetch_brain() -> dict:
+    """Best-effort fetch of live Brain settings from Studio (never fatal if offline)."""
+    try:
+        data = call("GET", "/api/cc/brain", timeout=10)
+        return data if isinstance(data, dict) else {}
+    except SystemExit:
+        return {}
+
+
+def use_search(limit: int = X_LIMIT) -> bool:
     count=Path(".x-searches")
     used=int(count.read_text()) if count.exists() else 0
-    if used>=X_LIMIT:
+    if used>=limit:
         return False
     if used:
         time.sleep(random.uniform(*X_GAP))
@@ -173,12 +182,18 @@ DISCOVER_VC = {
 def x_discover(args: list[str]) -> None:
     focus = opt(args, "--focus")
     vc = opt(args, "--channel", "ai") == "vc"
-    searches = dict(DISCOVER_VC if vc else DISCOVER)
+    brain_news = fetch_brain().get("news") or {}
+    x_limit = max(5, min(int(brain_news.get("x_search_limit", X_LIMIT) or X_LIMIT), 100))
+    custom = brain_news.get("discover_vc" if vc else "discover_ai")
+    if isinstance(custom, dict) and any(str(v).strip() for v in custom.values()):
+        searches = {k: str(v).strip() for k, v in custom.items() if str(v).strip()}
+    else:
+        searches = dict(DISCOVER_VC if vc else DISCOVER)
     if focus:
         searches["focus"] = f"({focus}) min_faves:100"
     found, sources = {}, set()
     for category, query in searches.items():
-        if not use_search():
+        if not use_search(x_limit):
             print("X search limit reached for this job.")
             break
         rows, source = find_posts(query, limit=30)

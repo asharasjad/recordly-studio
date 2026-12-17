@@ -68,6 +68,12 @@ def test_rules_respect_live_brain_overrides():
     assert not r_banned.passes
     assert any("benchmarks" in p for p in r_banned.problems)
 
+    # Editorial cue toggle works live
+    beats_cue = list(beats)
+    beats_cue[0] = {"say": "Here's what OpenAI shipped for your laptop with fast local inference.", "source_url": "https://x.com/a/status/1"}
+    assert not check(beats_cue, rule_cfg={"min_words": 40, "check_editorial_cues": True}).passes
+    assert check(beats_cue, rule_cfg={"min_words": 40, "check_editorial_cues": False}).passes
+
 
 def test_planner_crud_all_four_channels(tmp_path: Path):
     store = Store(tmp_path)
