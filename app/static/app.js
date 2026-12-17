@@ -18,7 +18,7 @@ const VIEWS = {
 };
 
 const state = {
-  view: "os",
+  view: "runs",
   health: null,
   brain: null,
   planner: null,
@@ -140,8 +140,8 @@ const ctx = {
 };
 
 function currentRoute() {
-  const raw = (location.hash || "#os").replace(/^#/, "").split("?")[0];
-  return VIEWS[raw] ? raw : "os";
+  const raw = (location.hash || "#runs").replace(/^#/, "").split("?")[0];
+  return VIEWS[raw] ? raw : "runs";
 }
 
 function render() {
