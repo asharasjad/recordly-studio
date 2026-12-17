@@ -124,10 +124,7 @@ def x_loop() -> None:
 def tick() -> None:
     run = api("POST", f"/api/cc/next?runner={RUNNER}")
     if run:
-        q = run["request"]
-        args = " ".join(f"{k}={q[k]}" for k in ("top", "hacks", "repos", "models", "workstation"))
-        if q.get("focus"):
-            args += f' focus="{q["focus"]}"'
+        args = recordly.request_args(run["request"])
         run_claude(run["id"], f"/recordly-pack research {run['id']} {args}")
         return
     done = handled()

@@ -5,7 +5,7 @@ Standard library only (the host has plain Python 3). The token is read from a fi
 creates (default ~/.config/recordly/token, mode 600). It is never printed.
 
   recordly.py status                    is the server up?
-  recordly.py history                   stories already covered (avoid repeats)
+  recordly.py history [--channel vc]    stories already covered on that channel (avoid repeats)
   recordly.py next                      wait for the owner to tap "Find news" in the app; claims it
   recordly.py stories FILE [--run ID] [--date D]   send stories; prints the run id
   recordly.py wait RUN_ID               wait for you to approve stories on the phone
@@ -14,7 +14,7 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
   recordly.py shots RUN_ID [DIR]        when screenshots are done, download them all to DIR (./shots) to check
   recordly.py swap RUN_ID V B URL [LABEL]  show another page in video V beat B (captures it now)
   recordly.py release RUN_ID            screenshots checked: send the pack to the phone
-  recordly.py x discover [--focus TEXT] find what X is talking about now (run this first); saves x-candidates.json
+  recordly.py x discover [--channel vc] [--focus TEXT]  find what X is talking about now (run this first)
   recordly.py x "QUERY" [--latest]      search X (logged in, through Agent Reach); top posts, or newest
   recordly.py log RUN_ID MESSAGE        show a progress line on the phone
   recordly.py fail RUN_ID MESSAGE       mark the run as stopped
@@ -84,6 +84,24 @@ def wait_for_shots(run_id: str):
     sys.exit(2)
 
 
+CHANNELS = {"ai": "@asharasjad", "vc": "@ashar.vc"}
+AI_ARGS = ("top", "hacks", "repos", "models", "workstation")
+VC_ARGS = ("funding", "exits", "growth", "playbooks")
+
+
+def request_args(q: dict) -> str:
+    """A run request as /recordly-pack arguments: channel=vc and its split, or the @asharasjad split."""
+    if q.get("channel") == "vc":
+        args = "channel=vc " + " ".join(f"{k}={q.get(k, 0)}" for k in VC_ARGS)
+    else:
+        args = " ".join(f"{k}={q.get(k, 0)}" for k in AI_ARGS)
+    return args + (f' focus="{q["focus"]}"' if q.get("focus") else "")
+
+
+def opt(args: list[str], name: str, default: str = "") -> str:
+    return args[args.index(name) + 1].strip() if name in args and args.index(name) + 1 < len(args) else default
+
+
 def load(path: str):
     try:
         return json.loads(Path(path).read_text())
@@ -142,9 +160,20 @@ DISCOVER = {
 }
 
 
+# @ashar.vc: startups and venture capital. No AI-model, repo or security news here.
+DISCOVER_VC = {
+    "funding": '("raised" OR "Series A" OR "Series B" OR "seed round" OR "led by" OR valuation OR unicorn OR "down round") (startup OR founders OR VC) min_faves:200',
+    "funding_vcs": '(a16z OR Sequoia OR "Y Combinator" OR "Founders Fund" OR Benchmark OR Accel OR Lightspeed OR "new fund") min_faves:200',
+    "exit": '(acquired OR acquisition OR IPO OR "S-1" OR "shutting down" OR layoffs OR acquihire) startup min_faves:200',
+    "growth": '("ARR" OR "MRR" OR bootstrapped OR "startup idea" OR "request for startups" OR "underserved market") min_faves:150',
+    "playbook": '("YC application" OR accelerator OR grant OR "pitch deck" OR "fundraising advice" OR "cold email" OR "go to market") founders min_faves:100',
+}
+
+
 def x_discover(args: list[str]) -> None:
-    focus = args[args.index("--focus")+1].strip() if "--focus" in args else ""
-    searches = dict(DISCOVER)
+    focus = opt(args, "--focus")
+    vc = opt(args, "--channel", "ai") == "vc"
+    searches = dict(DISCOVER_VC if vc else DISCOVER)
     if focus:
         searches["focus"] = f"({focus}) min_faves:100"
     found, sources = {}, set()
@@ -156,6 +185,7 @@ def x_discover(args: list[str]) -> None:
         sources.add(source.split(" ")[0])
         if source != "X_LIVE":
             print(f"{category}: {source}")
+        category = category.split("_")[0]
         for row in rows:
             xpublic.remember(row)
             likes, reposts, _ = row.pop("snapshot", (0, 0, None))
@@ -177,7 +207,7 @@ def x_search(args: list[str]) -> None:
     if args and args[0] == "discover":
         return x_discover(args[1:])
     if not args or not 0<len(args[0].strip())<=512:
-        sys.exit('Usage: x discover [--focus "TEXT"], x "QUERY" [--latest] or x URL [URL ...]')
+        sys.exit('Usage: x discover [--channel vc] [--focus "TEXT"], x "QUERY" [--latest] or x URL [URL ...]')
     query=args[0].strip()
     if xpublic.POST.fullmatch(query):
         if len(args)>9 or not all(xpublic.POST.fullmatch(u) for u in args):
@@ -298,7 +328,7 @@ def main(argv: list[str]) -> None:
         print("Token OK.")
 
     elif cmd == "history":
-        for h in call("GET", "/api/history"):
+        for h in call("GET", "/api/history?channel=" + ("vc" if opt(args, "--channel") == "vc" else "ai")):
             print(f"{h.get('date')}: {h.get('title')}")
 
     elif cmd == "next":
@@ -307,9 +337,8 @@ def main(argv: list[str]) -> None:
             run = call("POST", "/api/cc/next")
             if run:
                 q = run["request"]
-                print(f"RUN_ID={run['id']}")
-                print(f"ARGS: top={q['top']} hacks={q['hacks']} repos={q['repos']} models={q['models']} "
-                      f"workstation={q['workstation']}" + (f' focus="{q["focus"]}"' if q.get("focus") else ""))
+                print(f"RUN_ID={run['id']}  CHANNEL={CHANNELS[q.get('channel', 'ai')]}")
+                print("ARGS: " + request_args(q))
                 print(f"Research these, then send them with: stories FILE --run {run['id']}")
                 return
             time.sleep(5)
@@ -325,11 +354,21 @@ def main(argv: list[str]) -> None:
         payload = load(args[0])
         stories = payload["stories"]
         review_copy(stories, research=True)
-        if len(stories) != 24:
-            sys.exit(f"Expected exactly 24 stories, received {len(stories)}. Fill gaps with sourced alternatives or trim excess, then resubmit.")
+        # @asharasjad always gets 24 stories; @ashar.vc gets exactly the split the owner asked for.
+        q = payload.get("request") or {}
+        vc = q.get("channel") == "vc" or any(s.get("category") in ("funding", "exit", "growth", "playbook") for s in stories)
+        if vc and "--run" in args:   # the run the phone started holds the split the owner asked for
+            q = call("GET", "/api/runs/" + opt(args, "--run"))["request"]
+        if vc:
+            payload.setdefault("request", {}).update({k: q.get(k, 0) for k in ("channel", *VC_ARGS)})
+            want = sum(q.get(k, 0) for k in VC_ARGS)
+        else:
+            want = 24
+        if len(stories) != want:
+            sys.exit(f"Expected exactly {want} stories, received {len(stories)}. Fill gaps with sourced alternatives or trim excess, then resubmit.")
         titles = {" ".join(str(s["title"]).casefold().split()) for s in stories}
-        if len(titles) != 24 or "" in titles or any(not any(src.get("url") for src in s["sources"]) for s in stories):
-            sys.exit("Replace duplicate, untitled or unsourced entries with distinct sourced stories and resubmit all 24.")
+        if len(titles) != want or "" in titles or any(not any(src.get("url") for src in s["sources"]) for s in stories):
+            sys.exit(f"Replace duplicate, untitled or unsourced entries with distinct sourced stories and resubmit all {want}.")
         # Also check indexed links that were added directly to the shortlist.
         missing={}
         for story in stories:
@@ -373,6 +412,9 @@ def main(argv: list[str]) -> None:
             sys.exit(f"Run is now '{run['phase']}', not waiting for scripts. {run.get('error') or ''}")
         pack = call("GET", f"/api/packs/{run['pack_date']}")
         keep = [v for v in pack["videos"] if v.get("approved", True)]
+        channel = run["request"].get("channel", "ai")
+        print(f"CHANNEL={CHANNELS[channel]}" + (" · read scripts-vc.md and put \"channel\": \"vc\" in scripts.json"
+                                                if channel == "vc" else ""))
         print(f"APPROVED {len(keep)} stories. Write scripts for these numbers (use them as 'number'):")
         for v in keep:
             r = v.get("research", {})

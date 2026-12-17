@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 BANNED_WORDS = re.compile(r"\b(likes|views|viral|tweets?|retweets?|reposts?)\b", re.I)
 # Hype that replaces facts; the channel's energy comes from what happened, not these.
 HYPE = re.compile(r"\b(game ?changer|game ?changing|revolutionary|revolutioni[sz]e[sd]?|insane(ly)?|mind ?blowing|buckle up|let'?s dive in|you won'?t believe|in a world where)\b", re.I)
+# @ashar.vc's banned startup-guru words, on top of HYPE.
+VC_HYPE = re.compile(r"\b(delv(e|es|ed|ing)|landscape|unleash(es|ed|ing)?|seamless(ly)?|robust|cutting[ -]edge|"
+                     r"disrupt(s|ed|ing|ion|ive)?|in today'?s world|the future of|10x your|ten x your)\b", re.I)
 # Words a punchy opening never starts with.
 FILLER_OPENER = re.compile(r"^\s*(so|okay|ok|hey|today|welcome|in today'?s)\b", re.I)
 YOU = re.compile(r"\b(you|your|you're|you'll|you've|yours)\b", re.I)
@@ -17,6 +20,9 @@ GH_HF = re.compile(r"https?://(www\.)?(github\.com|huggingface\.co)/", re.I)
 CTA_REPO = 'Comment "{kw}" and I\'ll send you the repo.'
 CTA_MODEL = 'Comment "{kw}" and I\'ll send you the link to the model.'
 CTA_PATTERN = re.compile(r'Comment "([A-Z0-9]+)" and I\'ll send you (the repo|the link to the model)\.$')
+CTA_LINK = 'Comment "{kw}" and I\'ll send you the link.'
+CTA_LINK_PATTERN = re.compile(r'Comment "([A-Z]+)" and I\'ll send you the link\.$')
+WEB = re.compile(r"https://\S+$")
 
 
 def split_sentences(text: str) -> list[str]:
@@ -39,8 +45,11 @@ class RuleReport:
         return not self.problems
 
 
-def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", caption: str = "") -> RuleReport:
-    """beats: [{say, source_url}, ...]; hook: the on-screen hook (checked when given)."""
+def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", caption: str = "",
+          channel: str = "ai") -> RuleReport:
+    """beats: [{say, source_url}, ...]; hook: the on-screen hook (checked when given).
+    channel "vc" (@ashar.vc) bans the startup-guru words too, and its link can be any page viewers can
+    open or apply to, offered with 'Comment "KEYWORD" and I'll send you the link.'"""
     says = [b.get("say", "") for b in beats]
     joined = " ".join(says)
     words = len(joined.split())
@@ -78,7 +87,8 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", capt
         problems.append("beat 1 opens with a filler word (So, Okay, Hey, Today, Welcome): start on the news")
     if joined.strip() and not YOU.search(joined):
         problems.append('never talks to the viewer: say "you" or "your" at least once')
-    hype = sorted({m.group(0).lower() for m in HYPE.finditer(joined)})
+    hype = sorted({m.group(0).lower() for m in HYPE.finditer(joined)}
+                  | ({m.group(0).lower() for m in VC_HYPE.finditer(f"{hook} {joined} {caption}")} if channel == "vc" else set()))
     if hype:
         problems.append("hype words: " + ", ".join(hype) + " (use the concrete fact instead)")
     if hook and len(hook) > HOOK_MAX:
@@ -87,7 +97,20 @@ def check(beats: list[dict], link: str = "", cta: str = "", hook: str = "", capt
     if bad:
         problems.append("mentions " + ", ".join(bad) + " (never talk about posts, likes, views or going viral)")
     needs_cta = bool(link and GH_HF.match(link))
-    if needs_cta:
+    if channel == "vc":
+        if link:
+            m = CTA_LINK_PATTERN.search(last.strip())
+            if not WEB.match(link):
+                problems.append("the link must be one full https:// page")
+            elif not m:
+                problems.append('beat 4 must end with: Comment "KEYWORD" and I\'ll send you the link.')
+            elif (cta or "").strip() != m.group(0):
+                problems.append("the CTA field must match the CTA spoken at the end of beat 4")
+            elif caption and not caption.strip().endswith(m.group(0)):
+                problems.append("End the caption with the exact CTA from beat four.")
+        elif cta or re.search(r"""\bcomment\s+["'“]""", joined + " " + caption, re.I):
+            problems.append("Leave CTA empty unless the approved story has a link viewers can open or apply to.")
+    elif needs_cta:
         m = CTA_PATTERN.search(last.strip())
         if not m:
             problems.append('beat 4 must end with: Comment "KEYWORD" and I\'ll send you the repo. (or ...the link to the model.)')

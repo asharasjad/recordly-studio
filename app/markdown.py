@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .config import CATEGORIES
+from .config import CATEGORIES, CHANNELS
 from .rules import check
 
 SECTION = {"top": "TOP STORIES", "hack": "HACKS", "repo": "REPOS", "model": "OPEN MODELS",
-           "workstation": "WORKSTATION AND LOCAL AI SETUPS"}
+           "workstation": "WORKSTATION AND LOCAL AI SETUPS", "funding": "FUNDING & VC",
+           "exit": "EXITS & SHAKEUPS", "growth": "GROWTH OPPORTUNITIES", "playbook": "FOUNDER PLAYBOOKS & PROGRAMS"}
+
+
+def _who(pack: dict) -> str:
+    return CHANNELS["vc" if pack["date"].endswith("-vc") else "ai"]
 
 
 def _flags(v: dict) -> str:
@@ -16,7 +21,7 @@ def _flags(v: dict) -> str:
 
 
 def news_md(pack: dict) -> str:
-    out = [f"# News list, {pack['date']} ({len(pack['videos'])} stories)", ""]
+    out = [f"# News list, {pack['date'][:10]}, {_who(pack)} ({len(pack['videos'])} stories)", ""]
     if pack.get("notes"):
         out += [pack["notes"], ""]
     if pack.get("skipped"):
@@ -39,7 +44,7 @@ def news_md(pack: dict) -> str:
 
 
 def scripts_md(pack: dict) -> str:
-    out = [f"# Video scripts, {pack['date']} ({len(pack['videos'])} stories)", ""]
+    out = [f"# Video scripts, {pack['date'][:10]}, {_who(pack)} ({len(pack['videos'])} stories)", ""]
     for v in pack["videos"]:
         if not v.get("approved", True) or not v.get("beats"):
             continue
@@ -51,7 +56,7 @@ def scripts_md(pack: dict) -> str:
 
 
 def list_md(pack: dict) -> str:
-    out = [f"# {pack['date']} video list", ""]
+    out = [f"# {pack['date'][:10]} video list, {_who(pack)}", ""]
     for v in pack["videos"]:
         if not v.get("approved", True) or not v.get("beats"):
             continue
@@ -60,7 +65,8 @@ def list_md(pack: dict) -> str:
         if v.get("link"):
             out += [f"**LINK:** {v['link']}", f"**CTA:** {v.get('cta', '')}"]
         out += [f"**CAPTION:** {v.get('caption', '')}"]
-        rep = check(v["beats"], v.get("link", ""), v.get("cta", ""), v.get("hook", ""))
+        rep = check(v["beats"], v.get("link", ""), v.get("cta", ""), v.get("hook", ""),
+                    channel="vc" if pack["date"].endswith("-vc") else "ai")
         if rep.problems:
             out += [f"**RULE CHECK:** {'; '.join(rep.problems)}"]
         out += [""]

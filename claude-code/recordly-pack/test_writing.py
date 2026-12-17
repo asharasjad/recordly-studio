@@ -36,3 +36,12 @@ class Writing(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit,"Beat 1"):
                     r.main(args)
             call.assert_not_called()
+
+
+class Channels(unittest.TestCase):
+    def test_runner_arguments_carry_the_channel(self):
+        import recordly
+        self.assertEqual(recordly.request_args({"channel": "vc", "funding": 6, "exits": 3, "growth": 7, "playbooks": 5, "focus": "fintech"}),
+                         'channel=vc funding=6 exits=3 growth=7 playbooks=5 focus="fintech"')
+        self.assertEqual(recordly.request_args({"top": 5, "hacks": 7, "repos": 7, "models": 0, "workstation": 5, "funding": 6}),
+                         "top=5 hacks=7 repos=7 models=0 workstation=5")

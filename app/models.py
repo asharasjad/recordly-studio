@@ -9,24 +9,48 @@ from pydantic import BaseModel, Field
 
 Phase = Literal["queued", "researching", "storyReview", "scripting", "capturing",
                 "finalReview", "ready", "failed"]
+# Which Instagram channel a run is for: "ai" is @asharasjad (AI and tech news), "vc" is @ashar.vc
+# (startups and venture capital). A vc pack is stored as "<date>-vc" so both channels can have a pack a day.
+Channel = Literal["ai", "vc"]
+AI_CATEGORIES = ("top", "hack", "repo", "model", "workstation")
+VC_CATEGORIES = ("funding", "exit", "growth", "playbook")
+VC_OPENERS = {"funding": "FUNDING ALERT!!!", "exit": "BREAKING", "growth": "STARTUP OPPORTUNITY ALERT!!!",
+              "playbook": "FOUNDER ALERT!!!"}
 
 
 class RunRequest(BaseModel):
+    channel: Channel = "ai"
     top: int = Field(5, ge=0, le=12)
     hacks: int = Field(7, ge=0, le=12)
     repos: int = Field(7, ge=0, le=12)
     models: int = Field(0, ge=0, le=12)
     workstation: int = Field(5, ge=0, le=12)
+    # @ashar.vc split (used when channel is "vc"; the AI numbers above are ignored then).
+    funding: int = Field(6, ge=0, le=12)
+    exits: int = Field(3, ge=0, le=12)
+    growth: int = Field(7, ge=0, le=12)
+    playbooks: int = Field(5, ge=0, le=12)
     focus: str = Field("", max_length=300)
     runner: Literal["server", "laptop"] = "server"   # where Claude Code researches and writes
 
     @property
     def total(self) -> int:
-        return self.top + self.hacks + self.repos + self.models + self.workstation
+        return sum(self.split().values())
 
     def split(self) -> dict[str, int]:
+        if self.channel == "vc":
+            return {"funding": self.funding, "exit": self.exits, "growth": self.growth, "playbook": self.playbooks}
         return {"top": self.top, "hack": self.hacks, "repo": self.repos,
                 "model": self.models, "workstation": self.workstation}
+
+    def args(self) -> str:
+        """The split as /recordly-pack arguments."""
+        if self.channel == "vc":
+            out = f"channel=vc funding={self.funding} exits={self.exits} growth={self.growth} playbooks={self.playbooks}"
+        else:
+            out = (f"top={self.top} hacks={self.hacks} repos={self.repos} models={self.models} "
+                   f"workstation={self.workstation}")
+        return out + (f' focus="{self.focus}"' if self.focus else "")
 
 
 def now_iso() -> str:
@@ -59,7 +83,7 @@ class StorySource(BaseModel):
 
 
 class Story(BaseModel):
-    category: Literal["top", "hack", "repo", "model", "workstation"]
+    category: Literal["top", "hack", "repo", "model", "workstation", "funding", "exit", "growth", "playbook"]
     title: str = Field(description="Short headline, plain English")
     hook: str = Field(description="One-line on-screen hook in capitals")
     summary: str = Field(description="What happened, 3-6 sentences, facts only")
@@ -68,7 +92,9 @@ class Story(BaseModel):
     flags: list[Literal["THIN", "UNVERIFIED", "UNCONFIRMED", "RESURFACING"]] = []
     follow_up_of: str = ""
     sources: list[StorySource] = Field(description="2-5 links, best first")
-    repo_or_model_url: str = Field("", description="GitHub or Hugging Face URL if the story has one, else empty")
+    repo_or_model_url: str = Field("", description="@asharasjad: GitHub or Hugging Face URL if the story has one. "
+                                   "@ashar.vc: the one page viewers can open or apply to (application, grant, "
+                                   "free tool, template, report, startup site), never an article. Else empty")
 
 
 class StoryList(BaseModel):
@@ -89,7 +115,8 @@ class ScriptBeat(BaseModel):
 class VideoScript(BaseModel):
     number: int = 0
     hook: str
-    opener: Literal["BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!"]
+    opener: Literal["BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!",
+                    "FUNDING ALERT!!!", "STARTUP OPPORTUNITY ALERT!!!", "FOUNDER ALERT!!!"]
     beats: list[ScriptBeat]
     caption: str
     link: str = ""
@@ -97,4 +124,5 @@ class VideoScript(BaseModel):
 
 
 class ScriptSet(BaseModel):
+    channel: Channel = "ai"   # for `check`; a run's own channel always wins when scripts are sent
     videos: list[VideoScript] = Field(min_length=1)

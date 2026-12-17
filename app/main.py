@@ -159,8 +159,8 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         return pipeline.fail(run_id, str(body.get("error", "Stopped"))).model_dump()
 
     @app.get("/api/history", dependencies=[Depends(auth)])
-    def history():
-        return store.history()[-300:]
+    def history(channel: Literal["ai", "vc"] | None = None):
+        return store.history(channel)[-300:]
 
     # ---------- packs ----------
     @app.get("/api/packs", dependencies=[Depends(auth)])

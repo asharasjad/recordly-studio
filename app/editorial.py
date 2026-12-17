@@ -57,7 +57,7 @@ def is_hn(url: str) -> bool:
     return (urlsplit(url).hostname or "").lower().rstrip(".") in {"news.ycombinator.com", "www.news.ycombinator.com"}
 
 
-def source_errors(urls: list[str], sources: list[str]) -> list[str]:
+def source_errors(urls: list[str], sources: list[str], min_posts: int = 3) -> list[str]:
     ids = [post_id(u) for u in urls if post_id(u)]
     available = {post_id(u) for u in sources if post_id(u)}
     issues = []
@@ -65,8 +65,8 @@ def source_errors(urls: list[str], sources: list[str]) -> list[str]:
         issues.append("Use each X post once per video. Choose a different post or primary source.")
     if available and urls and not post_id(urls[0]):
         issues.append("Open on a verified X post from this story.")
-    if len(set(ids)) < min(3, len(available)):
-        issues.append(f"Show {min(3,len(available))} distinct X posts already sourced for this story.")
+    if len(set(ids)) < min(min_posts, len(available)):
+        issues.append(f"Show {min(min_posts,len(available))} distinct X posts already sourced for this story.")
     if not any(independent_page(u) for u in urls):
         issues.append("Show a primary document or original reporting alongside social posts.")
     if any(i not in available for i in ids):

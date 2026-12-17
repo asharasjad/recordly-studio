@@ -13,6 +13,7 @@ Only one screenshot job runs at a time (one container, one browser).
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 import traceback
@@ -22,12 +23,12 @@ from zoneinfo import ZoneInfo
 
 from . import markdown, screenshots
 from .config import Config
-from .models import Run, ScriptSet, StoryList, Story, now_iso
+from .models import AI_CATEGORIES, VC_CATEGORIES, VC_OPENERS, Run, ScriptSet, StoryList, Story, now_iso
 from .rules import GH_HF, check
 from .editorial import independent_page, is_hn, post_id, source_errors, voice_errors
-from .store import Store
+from .store import Store, channel_of, pack_key
 
-CATEGORY_ORDER = ["top", "hack", "repo", "model", "workstation"]
+CATEGORY_ORDER = [*AI_CATEGORIES, *VC_CATEGORIES]
 CHECK_MINUTES = 25   # how long Claude Code gets to check the screenshots before the phone gets them anyway
 
 
@@ -119,7 +120,7 @@ class Pipeline:
         name = b["image"].split("/")[-1]
         order = int(name.split("-")[0]) if name[:2].isdigit() else 1
         it = {"order": order, "video": video, "beat": beat, "label": label or b.get("source_label", ""), "url": url}
-        taken = datetime.strptime(date, "%Y-%m-%d").replace(hour=9)
+        taken = datetime.strptime(date[:10], "%Y-%m-%d").replace(hour=9)
         with self._lock:
             if png is not None:
                 name = f"{order:02d}-video{video:02d}-beat{beat}-{screenshots.slug(it['label'])}.jpg"
@@ -175,7 +176,8 @@ class Pipeline:
         run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), request=request, phase="queued",
                   progress=0.05, step=f"Waiting for Claude Code on your {request.runner} to pick this up…", trigger="app")
         self.store.save_run(run)
-        self.log_line(run.id, f"Requested {request.total} stories from the phone.", step=False)
+        who = "@ashar.vc" if request.channel == "vc" else "@asharasjad"
+        self.log_line(run.id, f"Requested {request.total} stories for {who} from the phone.", step=False)
         return run
 
     def claim_next(self, runner: str = "server") -> Run | None:
@@ -192,7 +194,16 @@ class Pipeline:
 
     # ---------- Claude Code side ----------
     def submit_stories(self, data: StoryList, date: str | None = None, run_id: str | None = None) -> Run:
-        date = date or self._today()
+        existing = self.store.get_run(run_id) if run_id else None
+        if run_id and not existing:
+            raise ValueError("No such run.")
+        # The run the phone started decides the channel; a story list without a run says it itself.
+        channel = existing.request.channel if existing else data.request.channel
+        allowed = VC_CATEGORIES if channel == "vc" else AI_CATEGORIES
+        if wrong := sorted({s.category for s in data.stories if s.category not in allowed}):
+            who = "@ashar.vc" if channel == "vc" else "@asharasjad"
+            raise ValueError(f"{who} stories use the categories {', '.join(allowed)}, not {', '.join(wrong)}.")
+        date = pack_key(date or self._today(), channel)
         stories = sorted(data.stories, key=lambda s: CATEGORY_ORDER.index(s.category))
         if sum(is_hn(src.url) for story in stories for src in story.sources) > 1:
             raise ValueError("Use at most one Hacker News discussion across the pack. Find the original source.")
@@ -202,20 +213,18 @@ class Pipeline:
             if not any(independent_page(src.url) for src in story.sources):
                 raise ValueError(f"Story {i} needs a separate primary source or original reporting.")
             story.sources.sort(key=lambda src: 0 if post_id(src.url) else 2 if is_hn(src.url) else 1)
+        request = data.request.model_copy(update={"channel": channel})
+        if existing:
+            # The story list doesn't say where it ran; keep the run's own runner so a laptop run is scripted on the laptop.
+            request = request.model_copy(update={"runner": existing.request.runner})
         pack = {
             "date": date,
-            "split": data.request.split(),
+            "channel": channel,
+            "split": request.split(),
             "skipped": data.skipped,
             "notes": data.notes,
             "videos": [self._story_video(i + 1, s) for i, s in enumerate(stories)],
         }
-        existing = self.store.get_run(run_id) if run_id else None
-        if run_id and not existing:
-            raise ValueError("No such run.")
-        request = data.request
-        if existing:
-            # The story list doesn't say where it ran; keep the run's own runner so a laptop run is scripted on the laptop.
-            request = request.model_copy(update={"runner": existing.request.runner})
         fields = dict(request=request, pack_date=date, phase="storyReview", progress=0.4, error=None,
                       step=f"{len(stories)} stories found. Review them on your phone.")
         self.store.save_pack(pack)
@@ -226,7 +235,7 @@ class Pipeline:
             run = Run(id=uuid.uuid4().hex[:12], started_at=now_iso(), **fields)
             self.store.save_run(run)
         self.log_line(run.id, f"Claude Code found {len(stories)} stories.", step=False)
-        short = self.shortfall(data)
+        short = self.shortfall(data.model_copy(update={"request": request}))
         if short:
             self.log_line(run.id, "Fewer than asked for: " + ", ".join(short) + ".", step=False)
         return run
@@ -241,7 +250,7 @@ class Pipeline:
     def _story_video(number: int, s: Story) -> dict:
         return {
             "number": number, "title": s.title, "category": s.category, "status_flags": s.flags,
-            "opener": {"repo": "GITHUB REPO ALERT!!!", "model": "OPEN MODEL ALERT!!!"}.get(s.category, "BREAKING"),
+            "opener": {"repo": "GITHUB REPO ALERT!!!", "model": "OPEN MODEL ALERT!!!", **VC_OPENERS}.get(s.category, "BREAKING"),
             "hook": s.hook, "link": s.repo_or_model_url or None, "cta": None, "caption": s.summary,
             "approved": True, "beats": [],
             "research": {"summary": s.summary, "traction": s.traction, "caveats": s.caveats,
@@ -250,11 +259,17 @@ class Pipeline:
         }
 
     @staticmethod
-    def check_scripts(scripts: ScriptSet) -> dict[int, list[str]]:
+    def check_scripts(scripts: ScriptSet, channel: str | None = None) -> dict[int, list[str]]:
+        channel = channel or scripts.channel
         results = {}
         hn = 0
+        keywords: dict[str, int] = {}
         for v in scripts.videos:
-            issues = check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook, v.caption).problems
+            issues = check([b.model_dump() for b in v.beats], v.link, v.cta, v.hook, v.caption, channel).problems
+            if v.cta and (kw := re.search(r'"([A-Z0-9]+)"', v.cta)):
+                if kw[1] in keywords:
+                    issues.append(f"The comment keyword {kw[1]} is already used by video {keywords[kw[1]]}. Pick another.")
+                keywords.setdefault(kw[1], v.number)
             urls = [b.source_url for b in v.beats]
             hn += sum(is_hn(url) for url in urls)
             if hn > 1 and any(is_hn(url) for url in urls):
@@ -277,18 +292,21 @@ class Pipeline:
         missing = [v["number"] for v in chosen if v["number"] not in by_n]
         if missing:
             raise ValueError(f"Missing scripts for approved stories: {missing}")
-        problems = self.check_scripts(scripts)
+        channel = run.request.channel
+        problems = self.check_scripts(scripts, channel)
         for v in chosen:
             n = v["number"]
-            # Only a repo or model link is carried into a script (it drives the CTA); any other link stays empty.
+            # Only a repo or model link (@asharasjad), or a page to open or apply to (@ashar.vc), is carried
+            # into a script (it drives the CTA); any other link stays empty.
             approved = v.get("link") or ""
-            expected = approved if GH_HF.match(approved) else ""
+            expected = approved if channel == "vc" or GH_HF.match(approved) else ""
             if by_n[n].link != expected:
                 problems[n].append("Use exactly the approved repo or model link; leave it empty for any other link."
                                    if approved and not expected else
                                    "Use exactly the approved link field, including an empty field.")
             problems[n].extend(source_errors([b.source_url for b in by_n[n].beats],
-                               [s["url"] for s in v["research"]["sources"]]))
+                               [s["url"] for s in v["research"]["sources"]],
+                               min_posts=1 if channel == "vc" else 3))
         failed = [f"#{n} " + "; ".join(errors) for n, errors in problems.items() if errors]
         if failed:
             raise ValueError("Fix scripts before capture. " + " | ".join(failed)[:1600])
@@ -344,7 +362,7 @@ class Pipeline:
         pack = self.store.pack(run.pack_date)
         self.store.add_history(pack["date"], [
             {"title": v["title"], "url": (v.get("research", {}).get("sources") or [{}])[0].get("url", "")}
-            for v in pack["videos"] if v.get("approved", True)])
+            for v in pack["videos"] if v.get("approved", True)], channel_of(pack["date"]))
         self.log_line(run.id, "Approved. The pack is ready to record.", step=False)
         return self._update(run, phase="ready", progress=1.0, step="Ready to record")
 
@@ -366,7 +384,7 @@ class Pipeline:
         def job():
             name = b["image"].split("/")[-1]
             order = int(name.split("-")[0]) if name[:2].isdigit() else 1
-            base = datetime.strptime(date, "%Y-%m-%d").replace(hour=9)
+            base = datetime.strptime(date[:10], "%Y-%m-%d").replace(hour=9)
             screenshots.capture_beats([{"order": order, "video": video, "beat": beat,
                                         "label": b.get("source_label", ""), "url": b["source_url"]}],
                                       self.store.pack_dir(date) / "images", base, lambda m: None,
@@ -389,7 +407,7 @@ class Pipeline:
                                   "label": b["source_label"], "url": b["source_url"],
                                   "fallbacks": fallbacks(v, b)})
                     refs.append(b)
-            base = datetime.strptime(run.pack_date, "%Y-%m-%d").replace(hour=9)
+            base = datetime.strptime(run.pack_date[:10], "%Y-%m-%d").replace(hour=9)
             names = screenshots.capture_beats(items, self.store.pack_dir(run.pack_date) / "images", base, log,
                                               self.shooter_factory)
             swapped, failed = 0, 0

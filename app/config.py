@@ -30,6 +30,13 @@ CATEGORIES = {
     "repo": "Repo",
     "model": "Open model",
     "workstation": "Workstation",
+    "funding": "Funding & VC",
+    "exit": "Exits & shakeups",
+    "growth": "Growth opportunity",
+    "playbook": "Founder playbook",
 }
 
-OPENERS = ("BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!")
+CHANNELS = {"ai": "@asharasjad", "vc": "@ashar.vc"}
+
+OPENERS = ("BREAKING", "GITHUB REPO ALERT!!!", "OPEN MODEL ALERT!!!",
+           "FUNDING ALERT!!!", "STARTUP OPPORTUNITY ALERT!!!", "FOUNDER ALERT!!!")

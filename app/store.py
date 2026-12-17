@@ -3,7 +3,8 @@
   /data/runs.json                     run records
   /data/history.json                  stories already covered (for no-repeat research)
   /data/settings.json                 schedule and default split (editable from the phone)
-  /data/packs/<date>/pack.json        the Day Pack the phone downloads
+  /data/packs/<date>/pack.json        the Day Pack the phone downloads (@asharasjad)
+  /data/packs/<date>-vc/pack.json     the same for @ashar.vc
   /data/packs/<date>/images/*.jpg     beat screenshots
   /data/packs/<date>/news.md, scripts.md, list.md, captions.txt
 """
@@ -17,7 +18,17 @@ from pathlib import Path
 
 from .models import Run
 
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(-vc)?$")
+
+
+def pack_key(date: str, channel: str) -> str:
+    """A pack's id: the day, plus "-vc" for @ashar.vc."""
+    day = date[:10]
+    return f"{day}-vc" if channel == "vc" else day
+
+
+def channel_of(key: str) -> str:
+    return "vc" if key.endswith("-vc") else "ai"
 
 
 class Store:
@@ -80,13 +91,14 @@ class Store:
             self._write(self.root / "settings.json", s)
 
     # -- history --
-    def history(self) -> list[dict]:
-        return self._read("history.json", [])
+    def history(self, channel: str | None = None) -> list[dict]:
+        h = self._read("history.json", [])
+        return h if channel is None else [x for x in h if x.get("channel", "ai") == channel]
 
-    def add_history(self, date: str, items: list[dict]) -> None:
+    def add_history(self, date: str, items: list[dict], channel: str = "ai") -> None:
         with self.lock:
-            h = [x for x in self.history() if x.get("date") != date]
-            h.extend({"date": date, **i} for i in items)
+            h = [x for x in self.history() if (x.get("date"), x.get("channel", "ai")) != (date, channel)]
+            h.extend({"date": date, "channel": channel, **i} for i in items)
             self._write(self.root / "history.json", h[-2000:])
 
     # -- packs --
