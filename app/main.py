@@ -96,6 +96,14 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @app.post("/api/runs/{run_id}/stop", dependencies=[Depends(auth)])
+    def stop_run(run_id: str):
+        run_or_404(run_id)
+        try:
+            return pipeline.stop(run_id).model_dump()
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+
     @app.post("/api/runs/{run_id}/approve-pack", dependencies=[Depends(auth)])
     def approve_pack(run_id: str):
         try:

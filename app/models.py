@@ -73,6 +73,8 @@ class Run(BaseModel):
     # Screenshots are done and Claude Code is checking them; the phone gets the pack when it
     # says they're fine, or at this time (epoch seconds) at the latest.
     checking_until: Optional[float] = None
+    # The owner stopped this run from the phone. Claude Code can't bring it back.
+    stopped: bool = False
 
 
 # ---- Research output (what Claude submits) ----

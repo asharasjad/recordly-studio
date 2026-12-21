@@ -32,6 +32,10 @@ CATEGORY_ORDER = [*AI_CATEGORIES, *VC_CATEGORIES]
 CHECK_MINUTES = 25   # how long Claude Code gets to check the screenshots before the phone gets them anyway
 
 
+# Phases a run can be stopped in from the phone: before screenshots start.
+STOPPABLE = ("queued", "researching", "storyReview", "scripting")
+STOPPED = "This run was stopped from the phone."
+
 def fallbacks(video: dict, beat: dict) -> list[dict]:
     """Other pages a beat can show if its own can't be captured: the story's X posts first, then
     its other sources and the links of its other beats."""
@@ -203,6 +207,8 @@ class Pipeline:
         existing = self.store.get_run(run_id) if run_id else None
         if run_id and not existing:
             raise ValueError("No such run.")
+        if existing and existing.stopped:
+            raise ValueError(STOPPED)
         # The run the phone started decides the channel; a story list without a run says it itself.
         channel = existing.request.channel if existing else data.request.channel
         allowed = VC_CATEGORIES if channel == "vc" else AI_CATEGORIES
@@ -299,6 +305,8 @@ class Pipeline:
 
     def submit_scripts(self, run_id: str, scripts: ScriptSet) -> Run:
         run = self.store.get_run(run_id)
+        if run and run.stopped:
+            raise ValueError(STOPPED)
         if not run or run.phase not in ("scripting", "failed") or not run.pack_date:
             raise ValueError("This run is not waiting for scripts. Stories must be approved on the phone first.")
         pack = self.store.pack(run.pack_date)
@@ -357,10 +365,26 @@ class Pipeline:
         run = self.store.get_run(run_id)
         if not run:
             raise ValueError("No such run.")
+        if run.stopped:
+            return run
         self.log_line(run_id, f"Stopped: {error}")
         return self._update(run, phase="failed", error=error[:500], step="Stopped by Claude Code")
 
     # ---------- phone side ----------
+    def stop(self, run_id: str) -> Run:
+        """The owner stops a run from the phone. The runner sees it and ends that Claude Code job."""
+        with self._lock:
+            run = self.store.get_run(run_id)
+            if not run:
+                raise ValueError("No such run.")
+            if run.phase not in STOPPABLE:
+                raise ValueError("Screenshots are being taken and can't be stopped. Wait for them to finish."
+                                 if run.phase == "capturing" else "This run has already finished.")
+            run = self._update(run, phase="failed", stopped=True, error="Stopped from the phone.",
+                               step="Stopped from the phone", checking_until=None)
+        self.log_line(run_id, "Stopped from the phone.", step=False)
+        return self.store.get_run(run_id) or run
+
     def approve_stories(self, run_id: str, approved: list[int]) -> Run:
         run = self.store.get_run(run_id)
         if not run or run.phase != "storyReview" or not run.pack_date:

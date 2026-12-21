@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -31,6 +32,7 @@ CLAUDE = os.environ.get("RECORDLY_CLAUDE", str(Path("~/.local/bin/claude").expan
 WORK = Path(os.environ.get("RECORDLY_WORK", "~/recordly-work")).expanduser()
 STATE = WORK / "handled.json"
 JOB_TIMEOUT = 75 * 60
+STOP_CHECK = 5          # seconds between checks for a stop from the phone
 RUNNER = os.environ.get("RECORDLY_RUNNER", "server")
 if RUNNER not in ("server", "laptop"):
     sys.exit("RECORDLY_RUNNER must be server or laptop.")
@@ -99,6 +101,39 @@ def sync_brain() -> dict:
     return brain
 
 
+def end(proc: subprocess.Popen) -> None:
+    """Ends Claude Code and everything it started: politely first, then for sure."""
+    for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(wait)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def watch(run_id: str, proc: subprocess.Popen) -> int | None:
+    """Waits for a job, ending it early if the owner stops the run on the phone or it runs too long."""
+    deadline = time.time() + JOB_TIMEOUT
+    while proc.poll() is None:
+        if time.time() > deadline:
+            say(f"{run_id}: Claude Code ran too long; ending it.")
+            end(proc)
+            return None
+        try:
+            proc.wait(STOP_CHECK)
+        except subprocess.TimeoutExpired:
+            run = api("GET", f"/api/runs/{run_id}")
+            if run and run.get("stopped"):
+                say(f"{run_id}: stopped from the phone; ending Claude Code.")
+                end(proc)
+                return None
+    return proc.returncode
+
+
 def run_claude(run_id: str, prompt: str) -> None:
     job = WORK / run_id
     job.mkdir(parents=True, exist_ok=True)
@@ -110,16 +145,14 @@ def run_claude(run_id: str, prompt: str) -> None:
     cmd = [CLAUDE, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", *TOOLS]
     if model:
         cmd.extend(["--model", model])
-    try:
-        with open(job / "claude.log", "a") as log:
-            res = subprocess.run(cmd, cwd=job, stdout=log, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, timeout=JOB_TIMEOUT)
-        ok = res.returncode == 0
-    except subprocess.TimeoutExpired:
-        ok = False
+    with open(job / "claude.log", "a") as log:
+        # Its own process group, so a stop ends Claude Code and every command it started.
+        proc = subprocess.Popen(cmd, cwd=job, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        ok = watch(run_id, proc) == 0
     run = api("GET", f"/api/runs/{run_id}")
     say(f"{run_id}: Claude Code finished (ok={ok}), run is {run and run['phase']}")
-    if not ok and run and run["phase"] in ("researching", "scripting"):
+    if not ok and run and not run.get("stopped") and run["phase"] in ("researching", "scripting"):
         api("POST", f"/api/cc/runs/{run_id}/fail",
             {"error": f"Claude Code on the {RUNNER} stopped before finishing. Tap Find news to try again."})
 

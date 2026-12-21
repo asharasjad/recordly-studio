@@ -287,3 +287,26 @@ def test_shortfall_names_short_categories():
     assert Pipeline.shortfall(data) == ["repo 1 of 2"]
     data.stories.append(Story(category="repo", **story))
     assert Pipeline.shortfall(data) == []
+
+
+def test_phone_stops_a_news_run(client):
+    run = client.post("/api/runs", headers=H, json={"top": 1, "hacks": 1, "repos": 2, "models": 0, "workstation": 1}).json()
+    claimed = client.post("/api/cc/next", headers=H).json()
+    assert claimed["id"] == run["id"]
+    stopped = client.post(f"/api/runs/{run['id']}/stop", headers=H).json()
+    assert stopped["phase"] == "failed" and stopped["stopped"] is True
+    # The job that was researching can't bring the run back or overwrite why it ended.
+    r = client.post(f"/api/cc/stories?date=2026-12-02&run_id={run['id']}", headers=H,
+                    json=stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}))
+    assert r.status_code == 400 and "stopped" in r.json()["detail"]
+    client.post(f"/api/cc/runs/{run['id']}/fail", headers=H, json={"error": "Claude Code stopped"})
+    after = client.get(f"/api/runs/{run['id']}", headers=H).json()
+    assert after["phase"] == "failed" and after["error"] == "Stopped from the phone."
+    # A finished run can't be stopped again.
+    assert client.post(f"/api/runs/{run['id']}/stop", headers=H).status_code == 409
+
+
+def test_a_queued_run_stopped_before_pickup_is_never_claimed(client):
+    run = client.post("/api/runs", headers=H, json={"top": 1, "hacks": 1, "repos": 2, "models": 0, "workstation": 1}).json()
+    assert client.post(f"/api/runs/{run['id']}/stop", headers=H).json()["stopped"] is True
+    assert client.post("/api/cc/next", headers=H).json() is None
