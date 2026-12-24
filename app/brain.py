@@ -179,8 +179,8 @@ def default_brain() -> dict[str, Any]:
             },
             {
                 "id": "batch",
-                "name": "Anal8icly Batch Agent",
-                "role": "Drive inbox, Whisper captions, ffmpeg SDR editing & draft handoff",
+                "name": "Ed8ly",
+                "role": "Edits, schedules and posts what the Recordly app sends",
                 "group": "pipeline",
                 "url": "https://vmi3790942.taildde6c7.ts.net:8496",
                 "health_path": "/api/health",
