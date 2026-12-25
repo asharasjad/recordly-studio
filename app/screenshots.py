@@ -12,7 +12,10 @@ recordly-pack/xshot.py) and uploads those through the swap endpoint.
 from __future__ import annotations
 
 import io
+import os
 import re
+import signal
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -255,6 +258,34 @@ def problem(info: dict) -> str | None:
     return None
 
 
+PAGE_LIMIT = 150   # seconds one page may take in all
+
+
+def kill_renderers(proc: Path = Path("/proc")) -> int:
+    """Ends the page processes of our own headless Chromium. Playwright can't time out a script on a
+    page whose own code never stops; ending the page's process makes that call fail instead."""
+    parents, renderers = {}, []
+    for d in proc.glob("[0-9]*"):
+        try:
+            parents[int(d.name)] = int((d / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            if b"--type=renderer" in (d / "cmdline").read_bytes():
+                renderers.append(int(d.name))
+        except (OSError, ValueError, IndexError):
+            continue
+    killed = 0
+    for pid in renderers:
+        up = pid
+        while up in parents and up != os.getpid():
+            up = parents[up]
+        if up == os.getpid():
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed += 1
+            except OSError:
+                pass
+    return killed
+
+
 class Screenshotter:
     """Wraps one headless Chromium for a batch of captures."""
 
@@ -265,7 +296,11 @@ class Screenshotter:
     def __enter__(self):
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(args=["--disable-dev-shm-usage", "--no-sandbox", "--lang=en-US"])
+        try:
+            self._browser = self._pw.chromium.launch(args=["--disable-dev-shm-usage", "--no-sandbox", "--lang=en-US"])
+        except Exception:
+            self._pw.stop()
+            raise
         return self
 
     def __exit__(self, *exc):
@@ -277,7 +312,26 @@ class Screenshotter:
                 self._pw.stop()
 
     def capture(self, url: str, shot_cfg: dict | None = None) -> bytes:
-        """A PNG of the page. Raises Blocked when the page can't be used."""
+        """A PNG of the page. Raises Blocked when the page can't be used or never settles."""
+        stuck = threading.Event()
+
+        def give_up():
+            stuck.set()
+            kill_renderers()
+
+        timer = threading.Timer(PAGE_LIMIT, give_up)
+        timer.daemon = True
+        timer.start()
+        try:
+            return self._capture(url, shot_cfg)
+        except Exception as e:
+            if stuck.is_set():
+                raise Blocked(f"the page was still busy after {PAGE_LIMIT} seconds") from e
+            raise
+        finally:
+            timer.cancel()
+
+    def _capture(self, url: str, shot_cfg: dict | None = None) -> bytes:
         cfg = shot_cfg or {}
         extra_domains = [d.strip().lower() for d in (cfg.get("extra_blocked_domains") or []) if isinstance(d, str) and d.strip()]
         if extra_domains:
