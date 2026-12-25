@@ -5,6 +5,7 @@
   /data/settings.json                 schedule and default split (editable from the phone)
   /data/packs/<date>/pack.json        the Day Pack the phone downloads (@asharasjad)
   /data/packs/<date>-vc/pack.json     the same for @ashar.vc
+  /data/packs/<date>-<name>/pack.json an extra @asharasjad pack for that day, e.g. 2026-12-25-researched
   /data/packs/<date>/images/*.jpg     beat screenshots
   /data/packs/<date>/news.md, scripts.md, list.md, captions.txt
 """
@@ -18,13 +19,16 @@ from pathlib import Path
 
 from .models import Run
 
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(-vc)?$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(-[a-z][a-z0-9]{0,19})?\Z")
 
 
 def pack_key(date: str, channel: str) -> str:
-    """A pack's id: the day, plus "-vc" for @ashar.vc."""
+    """A pack's id: the day, plus "-vc" for @ashar.vc. An extra @asharasjad pack keeps its own name
+    ("2026-12-25-researched"), so it sits beside that day's normal pack instead of replacing it."""
     day = date[:10]
-    return f"{day}-vc" if channel == "vc" else day
+    if channel == "vc":
+        return f"{day}-vc"
+    return date if DATE_RE.match(date) and channel_of(date) == "ai" else day
 
 
 def channel_of(key: str) -> str:

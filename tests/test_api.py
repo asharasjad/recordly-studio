@@ -310,3 +310,16 @@ def test_a_queued_run_stopped_before_pickup_is_never_claimed(client):
     run = client.post("/api/runs", headers=H, json={"top": 1, "hacks": 1, "repos": 2, "models": 0, "workstation": 1}).json()
     assert client.post(f"/api/runs/{run['id']}/stop", headers=H).json()["stopped"] is True
     assert client.post("/api/cc/next", headers=H).json() is None
+
+
+def test_named_pack_sits_beside_the_days_normal_pack(client):
+    client.post("/api/cc/stories?date=2026-12-07", json=stories_body({"top": 1}), headers=H)
+    before = client.get("/api/packs/2026-12-07", headers=H).json()
+    r = client.post("/api/cc/stories?date=2026-12-07-researched", json=stories_body({"top": 1}), headers=H)
+    assert r.status_code == 200 and r.json()["pack_date"] == "2026-12-07-researched"
+    named = client.get("/api/packs/2026-12-07-researched", headers=H).json()
+    assert named["channel"] == "ai"
+    assert client.get("/api/packs/2026-12-07", headers=H).json() == before
+    # A bad name falls back to the day, as before, and never leaves the packs folder.
+    assert client.post("/api/cc/stories?date=2026-12-08-../x", json=stories_body({"top": 1}),
+                       headers=H).json()["pack_date"] == "2026-12-08"
