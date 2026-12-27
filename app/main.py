@@ -130,14 +130,22 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
         return {"ok": not any(problems.values()), "problems": {str(k): v for k, v in problems.items()}}
 
     @app.post("/api/cc/runs/{run_id}/scripts", dependencies=[Depends(auth)])
-    def cc_scripts(run_id: str, scripts: ScriptSet):
+    def cc_scripts(run_id: str, scripts: ScriptSet, own_shots: bool = False):
         run_or_404(run_id)
         try:
-            return pipeline.submit_scripts(run_id, scripts).model_dump()
+            return pipeline.submit_scripts(run_id, scripts, own_shots).model_dump()
         except Busy as e:
             raise HTTPException(409, str(e))
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    @app.post("/api/cc/runs/{run_id}/skip-capture", dependencies=[Depends(auth)])
+    def cc_skip_capture(run_id: str):
+        run_or_404(run_id)
+        try:
+            return pipeline.skip_capture(run_id).model_dump()
+        except ValueError as e:
+            raise HTTPException(409, str(e))
 
     def do_swap(date: str, body: dict):
         try:

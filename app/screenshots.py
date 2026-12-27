@@ -64,6 +64,9 @@ X_STATUS = re.compile(r"^https?://(www\.)?(x|twitter)\.com/[^/]+/status/(\d+)")
 Log = Callable[[str], None]
 
 
+OWN_SHOTS = "Waiting for your own screenshot"
+
+
 class Blocked(Exception):
     """The page can't be used as a screenshot (bot check, error, cookie wall, not English)."""
 
@@ -418,12 +421,13 @@ class Screenshotter:
 
 def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log: Log,
                   shooter_factory=Screenshotter, save_failed: bool = True,
-                  shot_cfg: dict | None = None) -> list[str]:
+                  shot_cfg: dict | None = None, skip: Callable[[], bool] = lambda: False) -> list[str]:
     """items: [{order, video, beat, label, url, fallbacks?: [{url, label}]}] in final order.
 
     Tries each beat's url, then its fallbacks, until one gives a usable screenshot. Sets on each
     item: used_url / used_label (what was captured) and problem (why the first choice failed, or
-    why every source failed). Returns the saved file names.
+    why every source failed). Returns the saved file names. Once skip() is true, no more pages are
+    opened: the beats left get a placeholder until the owner's own screenshots replace them.
     """
     cfg = shot_cfg or {}
     top_strip = int(cfg.get("top_strip_px", TOP))
@@ -433,6 +437,8 @@ def capture_beats(items: list[dict], images_dir: Path, base_time: datetime, log:
     with shooter_factory() as shooter:
         def shot(url: str):
             if url not in cache:
+                if skip():
+                    return Blocked(OWN_SHOTS)
                 try:
                     try:
                         png = shooter.capture(url, shot_cfg=cfg)

@@ -12,6 +12,8 @@ The backend for the Recordly iPhone app.
 5. **Screenshots.** This service takes one 1320x2868 image per beat, in order.
 6. **Final review.** Approve the pack in the app, and it moves to the Record tab.
 
+**With your own screenshots:** `tools/load_pack.py FOLDER` loads a finished batch with the pictures you took. Scripts are sent with `?own_shots=true`, so Studio opens no pages. If a capture is already running, `POST /api/cc/runs/{id}/skip-capture` stops it.
+
 ## Install the Claude Code command (on the server, as `developer`)
 ```bash
 mkdir -p ~/.claude/skills && cp -r claude-code/recordly-pack ~/.claude/skills/

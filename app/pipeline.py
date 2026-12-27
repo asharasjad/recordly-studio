@@ -9,6 +9,9 @@ service stores, checks, screenshots and serves.
                                  -> finalReview   (you review scripts and images on the phone)
   you approve on the phone       -> ready         (the pack is in the Record tab)
 
+When the owner supplies the screenshots (scripts sent with own_shots=true, or skip-capture during a
+run), no pages are opened and the images arrive through the swap endpoint with exact=true.
+
 Only one screenshot job runs at a time (one container, one browser).
 """
 from __future__ import annotations
@@ -18,6 +21,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -66,6 +70,7 @@ class Pipeline:
         self.brain = brain
         self._worker: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._own_shots: set[str] = set()   # runs whose screenshots the owner supplies
         self._mark_interrupted()
 
     def _brain(self) -> dict:
@@ -303,7 +308,18 @@ class Pipeline:
             results[v.number] = issues
         return results
 
-    def submit_scripts(self, run_id: str, scripts: ScriptSet) -> Run:
+    def skip_capture(self, run_id: str) -> Run:
+        """The owner supplies the screenshots: stop opening pages. The page being opened now still
+        finishes; the pack then waits for the swap endpoint."""
+        run = self.store.get_run(run_id)
+        if not run or run.phase != "capturing":
+            raise ValueError("This run is not taking screenshots.")
+        if not run.checking_until:
+            self._own_shots.add(run_id)
+            self.log_line(run_id, "Stopping page captures: using your own screenshots.")
+        return self.store.get_run(run_id) or run
+
+    def submit_scripts(self, run_id: str, scripts: ScriptSet, own_shots: bool = False) -> Run:
         run = self.store.get_run(run_id)
         if run and run.stopped:
             raise ValueError(STOPPED)
@@ -354,6 +370,7 @@ class Pipeline:
         self.store.save_pack(pack)
         run = self._update(run, phase="capturing", progress=0.78, error=None,
                            step=f"Capturing {sum(len(v['beats']) for v in chosen)} screenshots…")
+        (self._own_shots.add if own_shots else self._own_shots.discard)(run_id)
         try:
             self._start(self._capture, run)
         except Busy:
@@ -453,7 +470,9 @@ class Pipeline:
                     refs.append(b)
             base = datetime.strptime(run.pack_date[:10], "%Y-%m-%d").replace(hour=9)
             names = screenshots.capture_beats(items, self.store.pack_dir(run.pack_date) / "images", base, log,
-                                              self.shooter_factory, shot_cfg=self._brain().get("screenshots") or {})
+                                              nullcontext if run.id in self._own_shots else self.shooter_factory,
+                                              shot_cfg=self._brain().get("screenshots") or {},
+                                              skip=lambda: run.id in self._own_shots)
             swapped, failed = 0, 0
             for it, b, name in zip(items, refs, names):
                 b["image"] = f"images/{name}"
