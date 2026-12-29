@@ -2,6 +2,7 @@ import { ApiError, api, getToken, setToken } from "./api.js";
 import { renderOS } from "./views/os.js";
 import { openPlannerDrawer, renderPlanner } from "./views/planner.js";
 import { renderRuns } from "./views/runs.js";
+import { renderFeedback } from "./views/feedback.js";
 import { renderNews } from "./views/news.js";
 import { renderVoice } from "./views/voice.js";
 import { renderScreenshots } from "./views/screenshots.js";
@@ -11,6 +12,7 @@ const VIEWS = {
   os: renderOS,
   planner: renderPlanner,
   runs: renderRuns,
+  feedback: renderFeedback,
   news: renderNews,
   voice: renderVoice,
   screenshots: renderScreenshots,
@@ -22,6 +24,7 @@ const state = {
   health: null,
   brain: null,
   planner: null,
+  feedback: null,
   runs: [],
   packs: [],
   pendingRunSeed: null,
@@ -113,10 +116,21 @@ async function refreshBrain() {
   state.brain = res.brain;
 }
 
+async function refreshFeedback() {
+  setFeedback(await api("GET", "/api/feedback"));
+}
+
+function setFeedback(page) {
+  state.feedback = page;
+  document.getElementById("nav-feedback-count").textContent = String(
+    page.reviews.flatMap((r) => r.suggestions).filter((s) => s.status === "open").length,
+  );
+}
+
 async function loadAll() {
   await refreshHealth();
   try {
-    await Promise.all([refreshBrain(), refreshPlanner(), refreshRuns()]);
+    await Promise.all([refreshBrain(), refreshPlanner(), refreshRuns(), refreshFeedback()]);
     hideAuth();
     render();
   } catch (err) {
@@ -136,6 +150,8 @@ const ctx = {
   refreshPlanner,
   refreshRuns,
   refreshBrain,
+  refreshFeedback,
+  setFeedback,
   render,
 };
 

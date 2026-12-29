@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import recordly
+
 ROOT = Path(os.environ.get("DESK_HOME", "~/story-desk")).expanduser()
 RUN = Path(os.environ.get("DESK_RUN", str(ROOT / "app/story-desk/run.sh"))).expanduser()
 LIMIT = 75                      # run.sh ends with this when the Claude plan's usage limit stopped it
@@ -26,8 +28,9 @@ LIMIT_WAIT = 15 * 60            # seconds before trying again after a usage limi
 GIVE_UP = 24 * 3600             # a batch that still isn't finished after this long is delivered as it is
 TRIES = 3                       # for stops with another cause
 SPLIT = ("top", "hacks", "repos", "models", "workstation")
-# Numbers from before the new mix that the app still remembers: its old default, and the owner's of 26 December.
-OLD_SPLITS = ((5, 7, 7, 0, 5), (3, 5, 6, 5, 5))
+# Numbers from before the new mix that the app still remembers: its old default, the owner's of 26 December,
+# and the first standard mix. Studio adds each later standard mix to news.past_splits when the owner approves a change.
+OLD_SPLITS = ((5, 7, 7, 0, 5), (3, 5, 6, 5, 5), (6, 5, 5, 0, 8))
 STANDARD = {"hardware": 8, "game": 5, "tool": 5, "flaw": 5, "wildcard": 1}      # used when Studio has no mix of its own
 NAMES = {"hardware": "AI on your own hardware", "tool": "free tools", "flaw": "flaws in everyday products",
          "game": "games", "wildcard": "wildcard"}
@@ -47,12 +50,14 @@ def mine(run: dict) -> bool:
     return q.get("runner", "server") == "server" and q.get("channel", "ai") == "ai"
 
 
-def mix(request: dict, standard: dict[str, int] | None = None) -> dict[str, int]:
+def mix(request: dict, standard: dict[str, int] | None = None, past=()) -> dict[str, int]:
     """The app's numbers per category as story desk kinds. Numbers saved before the new mix mean the standard one, which
     comes from Studio's settings (news.desk_mix)."""
     standard = {k: int(n) for k, n in (standard or {}).items() if k in STANDARD and int(n) > 0} or STANDARD
     q = {k: int(request.get(k) or 0) for k in SPLIT}
-    if tuple(q.values()) in OLD_SPLITS or not any(q.values()):
+    n = {k: standard.get(k, 0) for k in STANDARD}
+    now = (n["game"] + n["wildcard"], n["flaw"], n["tool"], 0, n["hardware"])
+    if tuple(q.values()) in (now, *OLD_SPLITS, *map(tuple, past or ())) or not any(q.values()):
         return dict(standard)
     wild = (q["top"] + 1) // 4                       # "top" is games, and about one in four a wildcard
     out = {"hardware": q["workstation"] + q["models"], "tool": q["repos"], "flaw": q["hacks"],
@@ -147,12 +152,14 @@ class Desk:
         if not RUN.exists():
             raise Final(f"the story desk is not installed at {RUN}")
         brain = self.api("GET", "/api/cc/brain") or {}
-        kinds = state.get("mix") or mix(run["request"], (brain.get("news") or {}).get("desk_mix"))
-        self.save(rid, mix=kinds)
+        news = brain.get("news") or {}
+        kinds = state.get("mix") or mix(run["request"], news.get("desk_mix"), news.get("past_splits"))
+        rules = state["rules"] if "rules" in state else recordly.playbook(brain)      # a resumed batch keeps its mix and rules
+        self.save(rid, mix=kinds, rules=rules)
         count = sum(kinds.values())
         if not (folder / "plan.txt").exists():
             self.note(rid, f"Finding {count} stories: " + ", ".join(f"{n} {NAMES[k]}" for k, n in kinds.items()) + ".")
-        env = dict(os.environ, DESK_MIX=" ".join(f"{k}={n}" for k, n in kinds.items()), DESK_FOCUS=run["request"].get("focus") or "")
+        env = dict(os.environ, DESK_MIX=" ".join(f"{k}={n}" for k, n in kinds.items()), DESK_FOCUS=run["request"].get("focus") or "", DESK_RULES=rules)
         env.pop("DESK_PARTIAL", None)
         tries, code = 0, None
         while code != 0:

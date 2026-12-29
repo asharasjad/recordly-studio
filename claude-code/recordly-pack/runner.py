@@ -31,6 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import recordly  # noqa: E402  (the helper: call(), token handling)
+import feedback  # noqa: E402
 import storydesk  # noqa: E402
 
 CLAUDE = os.environ.get("RECORDLY_CLAUDE", str(Path("~/.local/bin/claude").expanduser()))
@@ -139,7 +140,7 @@ def watch(run_id: str, proc: subprocess.Popen) -> int | None:
     return proc.returncode
 
 
-def run_claude(run_id: str, prompt: str) -> None:
+def run_claude(run_id: str, prompt: str, channel: str = "ai") -> None:
     job = WORK / run_id
     job.mkdir(parents=True, exist_ok=True)
     brain = sync_brain()
@@ -147,6 +148,8 @@ def run_claude(run_id: str, prompt: str) -> None:
     say(f"{run_id}: starting Claude Code{f' ({model})' if model else ''}: {prompt}")
     prompt += (f"\n\nYou are running unattended. Call the helper exactly as `{HELPER} …` (written out in full, "
                f"not $H). Write your JSON files in the current directory.")
+    if channel == "ai" and (rules := recordly.playbook(brain)):
+        prompt += "\n\n" + rules
     cmd = [CLAUDE, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", *TOOLS]
     if model:
         cmd.extend(["--model", model])
@@ -208,7 +211,7 @@ def tick() -> None:
         return
     if run:
         args = recordly.request_args(run["request"])
-        run_claude(run["id"], f"/recordly-pack research {run['id']} {args}")
+        run_claude(run["id"], f"/recordly-pack research {run['id']} {args}", run["request"].get("channel", "ai"))
         return
     runs = api("GET", "/api/runs") or []
     if RUNNER == "server" and DESK.step(runs):
@@ -220,7 +223,7 @@ def tick() -> None:
         key = f"scripts:{r['id']}"
         if r["phase"] == "scripting" and key not in done and r["request"].get("runner", "server") == RUNNER:
             mark(key)
-            run_claude(r["id"], f"/recordly-pack scripts {r['id']}")
+            run_claude(r["id"], f"/recordly-pack scripts {r['id']}", r["request"].get("channel", "ai"))
             return
 
 
@@ -229,6 +232,8 @@ def main() -> None:
     say(f"Recordly runner started on the {RUNNER}. Waiting for the app.")
     if RUNNER == "server":
         threading.Thread(target=x_loop, daemon=True).start()   # X recaptures don't wait behind a Claude job
+        # Reel results every day and the batch review when it's due; it uses no tools, so it can run beside a job.
+        threading.Thread(target=feedback.Loop(api, say, CLAUDE, WORK).run, daemon=True).start()
     while True:
         try:
             tick()

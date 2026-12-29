@@ -14,6 +14,9 @@ The backend for the Recordly iPhone app.
 
 **With your own screenshots:** `tools/load_pack.py FOLDER` loads a finished batch with the pictures you took. Scripts are sent with `?own_shots=true`, so Studio opens no pages. If a capture is already running, `POST /api/cc/runs/{id}/skip-capture` stops it.
 
+## Batch feedback
+Every day the server's runner copies the reel results from Scheduly into Studio (`claude-code/recordly-pack/feedback.py`). When batches are three days old, Claude looks at every video on its own, then across the batches, and the **Feedback** page shows what worked, what didn't and up to three suggested changes. Nothing changes until you approve it there. Approved rules and mix changes are read by Find news and by `/recordly-pack` (`recordly.py playbook`). The numbers, limits and decisions are in `app/feedback.py`. The timer is a switch on the page and starts off.
+
 ## Install the Claude Code command (on the server, as `developer`)
 ```bash
 mkdir -p ~/.claude/skills && cp -r claude-code/recordly-pack ~/.claude/skills/

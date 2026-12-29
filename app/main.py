@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from . import editorial, markdown, rules, screenshots
 from .brain import BrainStore, PROMPT_FILES, PlannerItemIn, PlannerItemUpdate, default_brain
 from .config import VERSION, Config
+from .feedback import Feedback, Refused
 from .models import RunRequest, ScriptSet, StoryList
 from .pipeline import Busy, Pipeline
 from .store import Store
@@ -33,11 +34,13 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     cfg = cfg or Config.from_env()
     store = Store(cfg.data_dir)
     brain = BrainStore(store)
+    feedback = Feedback(store, brain)
     kwargs = {"shooter_factory": shooter_factory} if shooter_factory else {}
     pipeline = Pipeline(cfg, store, brain=brain, **kwargs)
 
     app = FastAPI(title="Recordly Studio", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.pipeline, app.state.store, app.state.brain = pipeline, store, brain
+    app.state.feedback = feedback
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -273,6 +276,60 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     def cc_brain():
         """Live Brain config and prompt directives for the Claude Code runner."""
         return brain.get_brain()
+
+    # ---------- batch feedback (app/feedback.py) ----------
+    def feedback_call(fn, *args):
+        try:
+            return fn(*args)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0]))
+        except Refused as e:
+            raise HTTPException(409, str(e))
+
+    @app.get("/api/feedback", dependencies=[Depends(auth)])
+    def feedback_page():
+        return feedback.page()
+
+    @app.post("/api/feedback/request", dependencies=[Depends(auth)])
+    def feedback_request():
+        return feedback_call(feedback.request)
+
+    @app.put("/api/feedback/settings", dependencies=[Depends(auth)])
+    def feedback_settings(enabled: bool = Body(..., embed=True)):
+        brain.save_brain({"feedback": {"enabled": enabled}})
+        return feedback.status()
+
+    @app.post("/api/feedback/reviews/{rid}/{sid}", dependencies=[Depends(auth)])
+    def feedback_decide(rid: str, sid: str, action: Literal["approve", "skip", "undo"] = Body(...), text: str = Body("")):
+        return feedback_call(feedback.decide, rid, sid, action, text)
+
+    @app.get("/api/cc/feedback", dependencies=[Depends(auth)])
+    def cc_feedback():
+        return feedback.status()
+
+    @app.post("/api/cc/feedback/reels", dependencies=[Depends(auth)])
+    def cc_feedback_reels(reels: list[dict] = Body(..., embed=True)):
+        return feedback.sync(reels)
+
+    @app.post("/api/cc/feedback/start", dependencies=[Depends(auth)])
+    def cc_feedback_start():
+        return feedback.start()
+
+    @app.post("/api/cc/feedback/{rid}/kinds", dependencies=[Depends(auth)])
+    def cc_feedback_kinds(rid: str, kinds: dict[str, str] = Body(..., embed=True)):
+        return feedback_call(feedback.label, rid, kinds)
+
+    @app.post("/api/cc/feedback/{rid}/notes", dependencies=[Depends(auth)])
+    def cc_feedback_notes(rid: str, notes: dict[str, dict] = Body(..., embed=True)):
+        return feedback_call(feedback.note, rid, notes)
+
+    @app.post("/api/cc/feedback/{rid}/finish", dependencies=[Depends(auth)])
+    def cc_feedback_finish(rid: str, result: dict = Body(..., embed=True)):
+        return feedback_call(feedback.finish, rid, result)
+
+    @app.post("/api/cc/feedback/{rid}/fail", dependencies=[Depends(auth)])
+    def cc_feedback_fail(rid: str, error: str = Body(..., embed=True)):
+        return feedback_call(feedback.fail, rid, error)
 
     @app.post("/api/brain/test-script", dependencies=[Depends(auth)])
     def test_script(body: dict = Body(...)):

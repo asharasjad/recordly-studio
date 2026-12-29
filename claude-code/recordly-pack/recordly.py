@@ -6,6 +6,7 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
 
   recordly.py status                    is the server up?
   recordly.py history [--channel vc]    stories already covered on that channel (avoid repeats)
+  recordly.py playbook                  the story mix and rules the owner approved from past results; follow them
   recordly.py next                      wait for the owner to tap "Find news" in the app; claims it
   recordly.py stories FILE [--run ID] [--date D]   send stories; prints the run id
   recordly.py wait RUN_ID               wait for you to approve stories on the phone
@@ -138,6 +139,19 @@ def fetch_brain() -> dict:
         return data if isinstance(data, dict) else {}
     except SystemExit:
         return {}
+
+
+RULE_AREAS = {"story": "Choosing stories", "hook": "On-screen hook and first line", "script": "Rest of the script"}
+
+
+def playbook(brain: dict) -> str:
+    """The rules the owner approved from past results (Studio's Feedback page), or ""."""
+    rules = (brain.get("playbook") or {}).get("rules") or []
+    lines = [f"- {name}: {r['text']}" for area, name in RULE_AREAS.items() for r in rules if r.get("area") == area]
+    if not lines:
+        return ""
+    return ("Rules the owner approved from the results of earlier batches. Follow them, but accuracy, sources, "
+            "no repeats and the length rules always come first:\n" + "\n".join(lines))
 
 
 def use_search(limit: int = X_LIMIT) -> bool:
@@ -345,6 +359,11 @@ def main(argv: list[str]) -> None:
     elif cmd == "history":
         for h in call("GET", "/api/history?channel=" + ("vc" if opt(args, "--channel") == "vc" else "ai")):
             print(f"{h.get('date')}: {h.get('title')}")
+
+    elif cmd == "playbook":
+        b = fetch_brain()
+        print("Stories per kind in a standard batch: " + ", ".join(f"{k} {n}" for k, n in ((b.get("news") or {}).get("desk_mix") or {}).items()))
+        print(playbook(b) or "No approved rules yet.")
 
     elif cmd == "next":
         deadline = time.time() + 540

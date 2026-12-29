@@ -225,6 +225,9 @@ def default_brain() -> dict[str, Any]:
                 "self": False,
             },
         ],
+        # Batch feedback: how often finished batches are reviewed, and the rules the owner approved (app/feedback.py).
+        "feedback": {"enabled": False, "every_days": 3},
+        "playbook": {"rules": []},
         "prompts": default_prompts(),
     }
 
