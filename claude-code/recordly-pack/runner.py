@@ -176,7 +176,7 @@ def x_recaptures() -> None:
         shot = folder / f"again-{n}.jpg"
         shot.unlink(missing_ok=True)
         what = f"Recapture {j['date']} V{j['video']} B{j['beat']}"
-        if problem := DESK.picture(j["url"], shot):
+        if problem := DESK.picture(j["url"], shot, j["date"], j["video"], j["beat"]):
             say(f"{what} failed: {problem}")
             continue
         res = recordly.call("POST", f"/api/cc/packs/{j['date']}/swap", {

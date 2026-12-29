@@ -25,7 +25,9 @@ LIMIT = 75                      # run.sh ends with this when the Claude plan's u
 LIMIT_WAIT = 15 * 60            # seconds before trying again after a usage limit
 GIVE_UP = 24 * 3600             # a batch that still isn't finished after this long is delivered as it is
 TRIES = 3                       # for stops with another cause
-OLD_SPLIT = {"top": 5, "hacks": 7, "repos": 7, "models": 0, "workstation": 5}   # what the app sent before the new mix
+SPLIT = ("top", "hacks", "repos", "models", "workstation")
+# Numbers from before the new mix that the app still remembers: its old default, and the owner's of 26 December.
+OLD_SPLITS = ((5, 7, 7, 0, 5), (3, 5, 6, 5, 5))
 STANDARD = {"hardware": 8, "game": 5, "tool": 5, "flaw": 5, "wildcard": 1}      # used when Studio has no mix of its own
 NAMES = {"hardware": "AI on your own hardware", "tool": "free tools", "flaw": "flaws in everyday products",
          "game": "games", "wildcard": "wildcard"}
@@ -46,11 +48,11 @@ def mine(run: dict) -> bool:
 
 
 def mix(request: dict, standard: dict[str, int] | None = None) -> dict[str, int]:
-    """The app's numbers per category as story desk kinds. The old default numbers mean the standard mix, which
+    """The app's numbers per category as story desk kinds. Numbers saved before the new mix mean the standard one, which
     comes from Studio's settings (news.desk_mix)."""
     standard = {k: int(n) for k, n in (standard or {}).items() if k in STANDARD and int(n) > 0} or STANDARD
-    q = {k: int(request.get(k) or 0) for k in OLD_SPLIT}
-    if q == OLD_SPLIT or not any(q.values()):
+    q = {k: int(request.get(k) or 0) for k in SPLIT}
+    if tuple(q.values()) in OLD_SPLITS or not any(q.values()):
         return dict(standard)
     wild = (q["top"] + 1) // 4                       # "top" is games, and about one in four a wildcard
     out = {"hardware": q["workstation"] + q["models"], "tool": q["repos"], "flaw": q["hacks"],
@@ -220,7 +222,7 @@ class Desk:
         data = json.loads((folder / "upload.json").read_text())
         stories = data["stories"]
         # Keep what was asked for in the app, so the phone shows the owner's own numbers.
-        stories["request"] = {**run["request"], **{k: stories["request"][k] for k in OLD_SPLIT}}
+        stories["request"] = {**run["request"], **{k: stories["request"][k] for k in SPLIT}}
         name = self._pack_name()
         self.must("POST", f"/api/cc/stories?date={name}&run_id={rid}", stories)
         titles = [s["title"] for s in stories["stories"]]
@@ -258,13 +260,20 @@ class Desk:
         self.say(f"{rid}: {len(state['order'])} videos with their screenshots are ready to review.")
 
     # ---------- one screenshot again ----------
-    def picture(self, url: str, dest: Path) -> str:
+    def _focus(self, url: str, date: str, video: int, beat: int) -> str:
+        """The sentence that was marked in this very picture (a story can show the same page twice)."""
+        for f in self.work.glob("*/desk.json"):
+            state = self.state(f.parent.name)
+            if state.get("pack") != date or not 0 < video <= len(state.get("order") or []):
+                continue
+            for s in json.loads((Path(state["batch"]) / "screenshots.json").read_text()):
+                if (s["video"], s["beat"], s["url"]) == (state["order"][video - 1], beat, url):
+                    return s.get("focus", "")
+        return ""
+
+    def picture(self, url: str, dest: Path, date: str = "", video: int = 0, beat: int = 0) -> str:
         """Takes one page or X post again, with the same marked sentence as before. Returns a problem, or ""."""
-        focus = ""
-        for f in sorted((ROOT / "batches").glob("*/screenshots.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]:
-            focus = next((s["focus"] for s in json.loads(f.read_text()) if s["url"] == url and s.get("focus")), "")
-            if focus:
-                break
+        focus = self._focus(url, date, video, beat)
         script = '[ -f "$1/env.sh" ] && . "$1/env.sh"; exec python3 "$2/desk.py" one "$3" "$4" "$5"'
         try:
             got = subprocess.run(["bash", "-c", script, "desk", str(ROOT), str(RUN.parent), url, str(dest), focus],

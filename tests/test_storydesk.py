@@ -31,7 +31,7 @@ def write_batch(folder: Path):
         for b, beat in enumerate(v["beats"], 1):
             name = f"screenshots/{v['number']:02d}-{b}.jpg"
             Image.new("RGB", (1320, 2868), (v["number"] * 40, b * 40, 0)).save(folder / name, quality=95)
-            shots.append({"video": v["number"], "beat": b, "file": name, "url": beat["source_url"], "label": beat["source_label"], "focus": ""})
+            shots.append({"video": v["number"], "beat": b, "file": name, "url": beat["source_url"], "label": beat["source_label"], "focus": f"sentence {v['number']}-{b}"})
     (folder / "upload.json").write_text(json.dumps({"stories": stories, "scripts": {"channel": "ai", "videos": videos}}))
     (folder / "screenshots.json").write_text(json.dumps(shots))
     (folder / "plan.txt").write_text("made")
@@ -130,6 +130,7 @@ def test_carries_on_after_a_restart(world):
 def test_mix():
     m = storydesk.mix
     assert m(REQUEST) == storydesk.STANDARD
+    assert m({"top": 3, "hacks": 5, "repos": 6, "models": 5, "workstation": 5}) == storydesk.STANDARD   # still saved in the app
     assert m(REQUEST, {"hardware": 10, "game": 2, "odd": 3}) == {"hardware": 10, "game": 2}
     assert m({"top": 6, "hacks": 5, "repos": 5, "models": 0, "workstation": 8}) == storydesk.STANDARD
     assert m({"top": 0, "hacks": 0, "repos": 2, "models": 1, "workstation": 1}) == {"hardware": 2, "tool": 2}
@@ -155,7 +156,12 @@ def test_recapture_goes_to_the_desk(world):
     c, d, api = world
     run = ask(c)
     d.step([run])
-    api("POST", f"/api/runs/{run['id']}/approve-stories", {"approved": [1]})
+    api("POST", f"/api/runs/{run['id']}/approve-stories", {"approved": [5]})
     d.step(api("GET", "/api/runs"))
     date = api("GET", f"/api/runs/{run['id']}")["pack_date"]
     assert [api("POST", f"/api/packs/{date}/recapture", {"video": 1, "beat": b})["via"] for b in (1, 2, 3, 4)] == ["x"] * 4
+    # Lines 2 and 4 show the same page, each with its own sentence.
+    urls = {b["n"]: b["source_url"] for b in api("GET", f"/api/packs/{date}")["videos"][0]["beats"]}
+    assert urls[2] == urls[4]
+    assert [d._focus(urls[b], date, 1, b) for b in (2, 4)] == ["sentence 5-2", "sentence 5-4"]
+    assert d._focus("https://example.com/other", date, 1, 2) == ""
