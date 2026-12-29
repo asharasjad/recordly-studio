@@ -35,7 +35,7 @@ def test_brain_store_defaults_and_overrides(tmp_path: Path):
     cfg = brain.get_brain()
     assert cfg["rules"]["min_words"] == 95
     assert cfg["rules"]["max_words"] == 125
-    assert cfg["news"]["ai_split"]["top"] == 5
+    assert cfg["news"]["ai_split"]["top"] == 6
     assert cfg["screenshots"]["top_strip_px"] == 186
 
     updated = brain.save_brain({"rules": {"min_words": 80, "banned_words": ["synergy"]}})

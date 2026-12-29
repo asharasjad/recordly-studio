@@ -119,7 +119,9 @@ def default_brain() -> dict[str, Any]:
             "prefer_live_x": True,
             "max_hn_per_pack": 1,
             "min_x_posts_per_video": 3,
-            "ai_split": {"top": 5, "hacks": 7, "repos": 7, "models": 0, "workstation": 5},
+            "ai_split": {"top": 6, "hacks": 5, "repos": 5, "models": 0, "workstation": 8},
+            # Find news on the server: stories per kind in a standard batch (from the results of 25 to 29 Dec 2026).
+            "desk_mix": {"hardware": 8, "game": 5, "tool": 5, "flaw": 5, "wildcard": 1},
             "vc_split": {"funding": 6, "exits": 3, "growth": 7, "playbooks": 5},
             "discover_ai": dict(DEFAULT_DISCOVER_AI),
             "discover_vc": dict(DEFAULT_DISCOVER_VC),
@@ -128,7 +130,7 @@ def default_brain() -> dict[str, Any]:
                 "Developer repos with high GitHub momentum this week",
                 "Seed/Series A AI infrastructure and solo-founder traction",
             ],
-            "x_discovery_notes": "Lead with live X search on laptop; fall back to public feed on server. Always verify against a primary source.",
+            "x_discovery_notes": "Laptop: live X search. Server: the story desk finds the stories and takes the screenshots (@asharasjad). Always verify against a primary source.",
         },
         "rules": {
             "beats_count": 4,

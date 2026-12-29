@@ -273,7 +273,7 @@ class Pipeline:
     @staticmethod
     def _story_video(number: int, s: Story) -> dict:
         return {
-            "number": number, "title": s.title, "category": s.category, "status_flags": s.flags,
+            "number": number, "title": s.title, "category": s.category, "kind": s.kind, "status_flags": s.flags,
             "opener": {"repo": "GITHUB REPO ALERT!!!", "model": "OPEN MODEL ALERT!!!", **VC_OPENERS}.get(s.category, "BREAKING"),
             "hook": s.hook, "link": s.repo_or_model_url or None, "cta": None, "caption": s.summary,
             "approved": True, "beats": [],
@@ -367,6 +367,7 @@ class Pipeline:
         for k, v in enumerate(dropped, len(chosen) + 1):
             v["number"] = k
         pack["videos"] = chosen + dropped
+        pack["own_shots"] = own_shots
         self.store.save_pack(pack)
         run = self._update(run, phase="capturing", progress=0.78, error=None,
                            step=f"Capturing {sum(len(v['beats']) for v in chosen)} screenshots…")
@@ -427,8 +428,9 @@ class Pipeline:
         return self._update(run, phase="ready", progress=1.0, step="Ready to record")
 
     def recapture(self, date: str, video: int, beat: int) -> str:
-        """Takes a beat's screenshot again. X posts go to the runner (logged in to X), which shoots
-        them in the X app and uploads them; returns "x" for those, "server" otherwise."""
+        """Takes a beat's screenshot again. X posts, and every page of a pack that came with its own
+        screenshots, go to the runner on the server, whose story desk shoots and uploads them; returns
+        "x" for those, "server" otherwise."""
         pack = self.store.pack(date)
         if not pack:
             raise ValueError("No pack for that date.")
@@ -436,7 +438,7 @@ class Pipeline:
         b = next((x for x in (v or {}).get("beats", []) if x["n"] == beat), None)
         if not b or not b.get("image"):
             raise ValueError("Unknown video or beat.")
-        if screenshots.is_x(b.get("source_url") or ""):
+        if pack.get("own_shots") or screenshots.is_x(b.get("source_url") or ""):
             self.store.add_x_job({"date": date, "video": video, "beat": beat, "url": b["source_url"],
                                   "label": b.get("source_label", ""), "at": time.time()})
             return "x"

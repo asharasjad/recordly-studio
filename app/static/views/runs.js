@@ -33,7 +33,7 @@ function openNewRunDrawer(ctx, seed = null) {
   const news = ctx.state.brain?.news || {};
   const ch = seed?.channel || "ai";
   const runner = news.default_runner || "laptop";
-  const ai = news.ai_split || { top: 5, hacks: 7, repos: 7, models: 0, workstation: 5 };
+  const ai = news.ai_split || { top: 6, hacks: 5, repos: 5, models: 0, workstation: 8 };
   const vc = news.vc_split || { funding: 6, exits: 3, growth: 7, playbooks: 5 };
   const presets = news.focus_presets || [];
 

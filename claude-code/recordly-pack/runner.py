@@ -5,6 +5,9 @@ Runs on the server (RECORDLY_RUNNER=server, the default) or on the owner's lapto
 The app picks where each Find news job runs; each runner only takes its own jobs. X recaptures stay on the
 server.
 
+On the server, @asharasjad jobs are made by the story desk (storydesk.py): it finds the stories and takes the
+screenshots itself. The rest (@ashar.vc, and every laptop job) runs the recordly-pack skill as below.
+
 Polls Recordly Studio every few seconds (no AI involved while idle):
   - the owner taps Find news      -> claims the run, starts `claude -p "/recordly-pack research …"`
   - the owner approves stories    -> starts `claude -p "/recordly-pack scripts RUN_ID"`
@@ -15,6 +18,7 @@ tools the job needs. One job at a time. Standard library only.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import signal
@@ -27,6 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import recordly  # noqa: E402  (the helper: call(), token handling)
+import storydesk  # noqa: E402
 
 CLAUDE = os.environ.get("RECORDLY_CLAUDE", str(Path("~/.local/bin/claude").expanduser()))
 WORK = Path(os.environ.get("RECORDLY_WORK", "~/recordly-work")).expanduser()
@@ -157,20 +162,27 @@ def run_claude(run_id: str, prompt: str) -> None:
             {"error": f"Claude Code on the {RUNNER} stopped before finishing. Tap Find news to try again."})
 
 
+DESK = storydesk.Desk(api, say, WORK, end)
+
+
 def x_recaptures() -> None:
-    """Recaptures of X posts the owner asked for on the phone: shot in the X app and uploaded."""
+    """Screenshots the owner asked to take again on the phone: taken by the story desk and uploaded."""
     jobs = recordly.call("POST", "/api/cc/xjobs") or []   # errors are logged once by x_loop
     if not jobs:
         return
-    os.environ["RECORDLY_XSHOTS"] = str(WORK / "xshots")
-    shots = recordly.x_shots(sorted({j["url"] for j in jobs}))
-    for j in jobs:
-        got = shots.get(j["url"], "ERROR: missing")
-        if got.startswith("ERROR"):
-            say(f"X recapture {j['date']} V{j['video']} B{j['beat']} failed: {got[7:]}")
+    folder = WORK / "xshots"
+    folder.mkdir(parents=True, exist_ok=True)
+    for n, j in enumerate(jobs):
+        shot = folder / f"again-{n}.jpg"
+        shot.unlink(missing_ok=True)
+        what = f"Recapture {j['date']} V{j['video']} B{j['beat']}"
+        if problem := DESK.picture(j["url"], shot):
+            say(f"{what} failed: {problem}")
             continue
-        res = recordly.put_x_shot("", j["video"], j["beat"], j["url"], j.get("label", ""), got, date=j["date"])
-        say(f"X recapture {j['date']} V{j['video']} B{j['beat']}: {'ok' if res.get('ok') else res.get('problem')}")
+        res = recordly.call("POST", f"/api/cc/packs/{j['date']}/swap", {
+            "video": j["video"], "beat": j["beat"], "url": j["url"], "label": j.get("label", ""), "exact": True,
+            "png_base64": base64.b64encode(shot.read_bytes()).decode()}, timeout=180)
+        say(f"{what}: {'ok' if res.get('ok') else res.get('problem')}")
 
 
 def x_loop() -> None:
@@ -191,12 +203,20 @@ def x_loop() -> None:
 
 def tick() -> None:
     run = api("POST", f"/api/cc/next?runner={RUNNER}")
+    if run and RUNNER == "server" and storydesk.mine(run):
+        DESK.step([run])
+        return
     if run:
         args = recordly.request_args(run["request"])
         run_claude(run["id"], f"/recordly-pack research {run['id']} {args}")
         return
+    runs = api("GET", "/api/runs") or []
+    if RUNNER == "server" and DESK.step(runs):
+        return
     done = handled()
-    for r in api("GET", "/api/runs") or []:
+    for r in runs:
+        if RUNNER == "server" and storydesk.mine(r):
+            continue   # never the old way
         key = f"scripts:{r['id']}"
         if r["phase"] == "scripting" and key not in done and r["request"].get("runner", "server") == RUNNER:
             mark(key)

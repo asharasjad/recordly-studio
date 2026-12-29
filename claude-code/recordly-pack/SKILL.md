@@ -1,12 +1,12 @@
 ---
 name: recordly-pack
 description: Make today's Recordly Day Pack (trending stories, four-beat video scripts, screenshots) for @asharasjad (AI and tech) or @ashar.vc (startups and VC) and send it to the Recordly app. Use when the owner says /recordly-pack, /recordly-pack watch, "make today's pack", pastes a command copied from the Recordly app, or the Recordly runner calls it with research RUN_ID or scripts RUN_ID.
-argument-hint: research RUN_ID ARGS | scripts RUN_ID | watch | top=5 hacks=7 repos=7 models=0 workstation=5 focus="..." | channel=vc funding=6 exits=3 growth=7 playbooks=5
+argument-hint: research RUN_ID ARGS | scripts RUN_ID | watch | top=6 hacks=5 repos=5 models=0 workstation=8 focus="..." | channel=vc funding=6 exits=3 growth=7 playbooks=5
 ---
 
 # Make a Recordly Day Pack
 
-Arguments: $ARGUMENTS (missing numbers default to top=5 hacks=7 repos=7 models=0 workstation=5).
+Arguments: $ARGUMENTS (missing numbers default to top=6 hacks=5 repos=5 models=0 workstation=8).
 
 ## Two channels
 

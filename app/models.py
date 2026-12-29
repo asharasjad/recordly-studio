@@ -20,11 +20,11 @@ VC_OPENERS = {"funding": "FUNDING ALERT!!!", "exit": "BREAKING", "growth": "STAR
 
 class RunRequest(BaseModel):
     channel: Channel = "ai"
-    top: int = Field(5, ge=0, le=12)
-    hacks: int = Field(7, ge=0, le=12)
-    repos: int = Field(7, ge=0, le=12)
+    top: int = Field(6, ge=0, le=12)
+    hacks: int = Field(5, ge=0, le=12)
+    repos: int = Field(5, ge=0, le=12)
     models: int = Field(0, ge=0, le=12)
-    workstation: int = Field(5, ge=0, le=12)
+    workstation: int = Field(8, ge=0, le=12)
     # @ashar.vc split (used when channel is "vc"; the AI numbers above are ignored then).
     funding: int = Field(6, ge=0, le=12)
     exits: int = Field(3, ge=0, le=12)
@@ -86,6 +86,7 @@ class StorySource(BaseModel):
 
 class Story(BaseModel):
     category: Literal["top", "hack", "repo", "model", "workstation", "funding", "exit", "growth", "playbook"]
+    kind: str = ""    # the story desk's finer kind: hardware, tool, flaw, game or wildcard. Kept with the pack for results per kind.
     title: str = Field(description="Short headline, plain English")
     hook: str = Field(description="One-line on-screen hook in capitals")
     summary: str = Field(description="What happened, 3-6 sentences, facts only")

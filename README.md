@@ -5,7 +5,7 @@ The backend for the Recordly iPhone app.
 **Claude Code on your server does the AI work, on your own Claude subscription.** This service never calls an AI API. It stores packs, checks scripts against the house rules, takes the screenshots, and serves everything to the phone.
 
 ## Flow
-1. **Copy the command.** In the app's Studio tab, pick the story mix and tap **Copy command**. You get, for example, `/recordly-pack top=5 hacks=7 repos=7 models=0 workstation=5`.
+1. **Copy the command.** In the app's Studio tab, pick the story mix and tap **Copy command**. You get, for example, `/recordly-pack top=6 hacks=5 repos=5 models=0 workstation=8`.
 2. **Run it in Claude Code.** Paste the command into Claude Code on the server, from your phone through Remote Control in the Claude app. Claude Code researches the stories and sends them here.
 3. **Review the stories.** They appear in the app. Keep or drop each one and tap Approve.
 4. **Claude Code writes the scripts.** It notices the approval, writes the scripts, checks them with `/api/cc/check` and sends them here.
