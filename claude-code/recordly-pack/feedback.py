@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEDULY = os.environ.get("SCHEDULY_URL", "https://vmi3790942.taildde6c7.ts.net:8443").rstrip("/")
+SCHEDULY = os.environ.get("SCHEDULY_URL", "https://vmi3790942.taildde6c7.ts.net").rstrip("/")
 HANDLE = "asharasjad"
 SYNC_H = 20
 AT_ONCE = 4             # videos per question, so each one gets a proper look
