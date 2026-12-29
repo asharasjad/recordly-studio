@@ -127,6 +127,19 @@ def test_carries_on_after_a_restart(world):
     assert api("GET", "/api/runs")[0]["phase"] == "storyReview"
 
 
+def test_an_old_list_is_not_left_waiting_forever(world, monkeypatch):
+    c, d, api = world
+    run = ask(c)                                 # its stories come from somewhere else, as before the desk
+    api("POST", f"/api/cc/stories?run_id={run['id']}", stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}))
+    api("POST", f"/api/runs/{run['id']}/approve-stories", {"approved": [1]})
+    phase = lambda: api("GET", f"/api/runs/{run['id']}")["phase"]
+    for _ in range(2):                           # a pack loaded by hand sends its scripts within this time
+        assert not d.step(api("GET", "/api/runs")) and phase() == "scripting"
+    monkeypatch.setattr(storydesk, "ORPHAN_WAIT", -1)
+    d.step(api("GET", "/api/runs"))
+    assert phase() == "failed" and "Tap Find news" in api("GET", f"/api/runs/{run['id']}")["error"] and not d.calls
+
+
 def test_mix():
     m = storydesk.mix
     assert m(REQUEST) == storydesk.STANDARD

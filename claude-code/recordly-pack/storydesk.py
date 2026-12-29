@@ -26,6 +26,7 @@ RUN = Path(os.environ.get("DESK_RUN", str(ROOT / "app/story-desk/run.sh"))).expa
 LIMIT = 75                      # run.sh ends with this when the Claude plan's usage limit stopped it
 LIMIT_WAIT = 15 * 60            # seconds before trying again after a usage limit
 GIVE_UP = 24 * 3600             # a batch that still isn't finished after this long is delivered as it is
+ORPHAN_WAIT = 30 * 60           # approved stories the desk didn't make: seconds to wait for scripts from somewhere else
 TRIES = 3                       # for stops with another cause
 SPLIT = ("top", "hacks", "repos", "models", "workstation")
 # Numbers from before the new mix that the app still remembers: its old default, the owner's of 26 December,
@@ -116,6 +117,9 @@ class Desk:
             if not mine(run) or run.get("stopped"):
                 continue
             state = self.state(run["id"])
+            if run["phase"] == "scripting" and not state.get("batch"):
+                self._orphan(run, state)
+                continue
             if run["phase"] == "researching" and not state and self._old(run):
                 continue   # left over from before the story desk; never start a batch nobody is waiting for
             work = (self.make if run["phase"] == "researching" else     # also after a restart: it carries on
@@ -136,6 +140,15 @@ class Desk:
                     self.sleep(30)   # finished work is kept, so the next attempt starts where this one stopped
             return True
         return False
+
+    def _orphan(self, run: dict, state: dict) -> None:
+        """Approved stories the desk didn't make (a list from before it) would wait for scripts forever: say so instead.
+        A pack that is being loaded by hand passes through here too, so give it time to send its own scripts."""
+        if not state.get("waiting_since"):
+            self.save(run["id"], waiting_since=time.time())
+        elif time.time() - state["waiting_since"] > ORPHAN_WAIT:
+            self.fail(run["id"], "This story list is from before the new Find news, so no scripts are coming. "
+                                 "Tap Find news for a fresh batch.")
 
     @staticmethod
     def _old(run: dict) -> bool:
