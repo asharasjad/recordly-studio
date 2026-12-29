@@ -178,3 +178,12 @@ def test_recapture_goes_to_the_desk(world):
     assert urls[2] == urls[4]
     assert [d._focus(urls[b], date, 1, b) for b in (2, 4)] == ["sentence 5-2", "sentence 5-4"]
     assert d._focus("https://example.com/other", date, 1, 2) == ""
+
+
+def test_a_laptop_run_says_it_needs_the_laptop(world):
+    c, d, api = world
+    run = c.post("/api/runs", json={**REQUEST, "runner": "laptop"}, headers=H).json()
+    c.post("/api/cc/next?runner=laptop", headers=H)
+    api("POST", f"/api/cc/stories?run_id={run['id']}", stories_body({"top": 1, "hack": 1, "repo": 2, "workstation": 1}))
+    now = api("POST", f"/api/runs/{run['id']}/approve-stories", {"approved": [1, 2]})
+    assert now["phase"] == "scripting" and "laptop" in now["step"] and "awake" in now["step"]

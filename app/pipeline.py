@@ -413,8 +413,9 @@ class Pipeline:
             v["approved"] = v["number"] in keep
         self.store.save_pack(pack)
         self.log_line(run.id, f"You kept {len(keep)} stories.", step=False)
-        return self._update(run, phase="scripting", progress=0.5, approved=sorted(keep),
-                            step=f"Claude Code is writing {len(keep)} scripts…")
+        step = (f"Your laptop writes the {len(keep)} scripts. It has to be awake and online."   # nothing happens while it sleeps
+                if run.request.runner == "laptop" else f"Claude Code is writing {len(keep)} scripts…")
+        return self._update(run, phase="scripting", progress=0.5, approved=sorted(keep), step=step)
 
     def approve_pack(self, run_id: str) -> Run:
         run = self.store.get_run(run_id)
