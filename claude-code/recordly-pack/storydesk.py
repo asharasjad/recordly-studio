@@ -26,6 +26,7 @@ RUN = Path(os.environ.get("DESK_RUN", str(ROOT / "app/story-desk/run.sh"))).expa
 LIMIT = 75                      # run.sh ends with this when the Claude plan's usage limit stopped it
 LIMIT_WAIT = 15 * 60            # seconds before trying again after a usage limit
 GIVE_UP = 24 * 3600             # a batch that still isn't finished after this long is delivered as it is
+QUIET = 10 * 60                 # seconds without news before the phone hears that the desk is still at work
 ORPHAN_WAIT = 30 * 60           # approved stories the desk didn't make: seconds to wait for scripts from somewhere else
 TRIES = 3                       # for stops with another cause
 SPLIT = ("top", "hacks", "repos", "models", "workstation")
@@ -207,7 +208,7 @@ class Desk:
         with open(log, "a") as out:
             start = out.tell()
             proc = subprocess.Popen(["bash", *cmd], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, start_new_session=True)
-        told = 0
+        told, quiet = 0, time.time()
         try:
             while True:
                 try:
@@ -216,10 +217,18 @@ class Desk:
                     pass
                 with open(log) as f:
                     f.seek(start)
-                    news = [m for line in f.read().splitlines() if (m := re.match(r"\d\d:\d\d (started|finished): (\d+) (\w+)$", line))]
+                    news = [m for line in f.read().splitlines() if (m := re.match(r"\d\d:\d\d (started|checking|short|finished): (\d+) (\w+)$", line))]
                 for m in news[told:]:
                     what = f"{m[2]} × {NAMES.get(m[3], m[3])}"
-                    self.note(rid, f"Working on {what}." if m[1] == "started" else f"Done: {what}, with scripts and screenshots.")
+                    self.note(rid, {"started": f"Finding and writing {what}.",
+                                    "checking": f"Checking the facts and screenshots of {what}. This can take 30 minutes.",
+                                    "short": f"Not enough good stories: {what} missing. Other topics fill the gap.",
+                                    "finished": f"Done: {what}. {self._ready(cmd)}"}[m[1]])
+                if len(news) > told:
+                    quiet = time.time()
+                elif time.time() - quiet > QUIET:
+                    quiet = time.time()
+                    self.note(rid, f"Still working. {self._ready(cmd)}")
                 told = len(news)
                 if proc.poll() is not None:
                     return proc.returncode
@@ -227,6 +236,12 @@ class Desk:
         finally:
             if proc.poll() is None:
                 self.end(proc)
+
+    @staticmethod
+    def _ready(cmd: list[str]) -> str:
+        """How many stories of the batch are finished, e.g. "19 of 24 stories are ready." """
+        done = sum(len(f.read_text().splitlines()) for f in (ROOT / "batches" / cmd[1]).glob("parts/*/titles.txt") if (f.parent / "done").exists())
+        return f"{done} of {cmd[2]} stories are ready."
 
     def _today(self) -> str:
         return datetime.now(ZoneInfo(os.environ.get("RECORDLY_TZ", "Europe/London"))).strftime("%Y-%m-%d")
