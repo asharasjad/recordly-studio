@@ -217,13 +217,9 @@ class Desk:
                     pass
                 with open(log) as f:
                     f.seek(start)
-                    news = [m for line in f.read().splitlines() if (m := re.match(r"\d\d:\d\d (started|checking|short|finished): (\d+) (\w+)$", line))]
-                for m in news[told:]:
-                    what = f"{m[2]} × {NAMES.get(m[3], m[3])}"
-                    self.note(rid, {"started": f"Finding and writing {what}.",
-                                    "checking": f"Checking the facts and screenshots of {what}. This can take 30 minutes.",
-                                    "short": f"Not enough good stories: {what} missing. Other topics fill the gap.",
-                                    "finished": f"Done: {what}. {self._ready(cmd)}"}[m[1]])
+                    news = [m[1] for line in f.read().splitlines() if (m := re.match(r"\d\d:\d\d step: (.+)$", line))]
+                for step in news[told:]:
+                    self.note(rid, step[:200])
                 if len(news) > told:
                     quiet = time.time()
                 elif time.time() - quiet > QUIET:

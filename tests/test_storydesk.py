@@ -158,16 +158,16 @@ def test_whose_runs():
 def test_progress_and_real_process(world, tmp_path):
     c, d, api = world
     run = ask(c)
-    storydesk.RUN.write_text("echo '10:00 started: 3 game'; echo noise; echo '10:05 checking: 3 game'; echo '10:08 short: 2 hardware'; echo '10:09 finished: 3 game'; exit 75")
-    part = tmp_path / "desk" / "batches" / "x" / "parts" / "1-game"
-    part.mkdir(parents=True)
-    (part / "titles.txt").write_text("a\nb\nc\n")
-    (part / "done").touch()
+    storydesk.RUN.write_text("echo '10:00 step: Writing 3 stories.'; echo noise; echo '10:01 note: dropped one'; exit 75")
     (tmp_path / "work" / run["id"]).mkdir(parents=True)
     assert storydesk.Desk._run(d, run["id"], [str(storydesk.RUN), "x", "3"], {"PATH": "/usr/bin:/bin"}) == 75
     log = " ".join(api("GET", f"/api/runs/{run['id']}")["log"])
-    assert "writing 3 × games." in log and "Checking the facts and screenshots of 3 × games" in log and "noise" not in log
-    assert "2 × AI on your own hardware missing" in log and "Done: 3 × games. 3 of 3 stories are ready." in log
+    assert "Writing 3 stories." in log and "noise" not in log and "dropped one" not in log
+    part = tmp_path / "desk" / "batches" / "x" / "parts" / "1-game"
+    part.mkdir(parents=True)
+    (part / "titles.txt").write_text("a\n")
+    (part / "done").touch()
+    assert d._ready(["run.sh", "x", "3"]) == "1 of 3 stories are ready."
 
 
 def test_recapture_goes_to_the_desk(world):
