@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from . import topics
 
 Phase = Literal["queued", "researching", "storyReview", "scripting", "capturing",
                 "finalReview", "ready", "failed"]
@@ -20,11 +22,13 @@ VC_OPENERS = {"funding": "FUNDING ALERT!!!", "exit": "BREAKING", "growth": "STAR
 
 class RunRequest(BaseModel):
     channel: Channel = "ai"
-    top: int = Field(6, ge=0, le=12)
-    hacks: int = Field(5, ge=0, le=12)
-    repos: int = Field(5, ge=0, le=12)
-    models: int = Field(0, ge=0, le=12)
-    workstation: int = Field(8, ge=0, le=12)
+    # Stories per topic (app/topics.py), sent by the app since 30 Dec 2026. The five numbers below then follow from it.
+    mix: dict[str, int] = {}
+    top: int = Field(6, ge=0, le=60)
+    hacks: int = Field(5, ge=0, le=60)
+    repos: int = Field(5, ge=0, le=60)
+    models: int = Field(0, ge=0, le=60)
+    workstation: int = Field(8, ge=0, le=60)
     # @ashar.vc split (used when channel is "vc"; the AI numbers above are ignored then).
     funding: int = Field(6, ge=0, le=12)
     exits: int = Field(3, ge=0, le=12)
@@ -32,6 +36,17 @@ class RunRequest(BaseModel):
     playbooks: int = Field(5, ge=0, le=12)
     focus: str = Field("", max_length=300)
     runner: Literal["server", "laptop"] = "server"   # where Claude Code researches and writes
+
+    @model_validator(mode="after")
+    def _from_mix(self):
+        if self.channel == "vc":
+            self.mix = {}
+        if self.mix:
+            # A topic that has since been removed is left out, so old runs still load.
+            self.mix = {k: min(topics.MOST, max(0, self.mix[k])) for k in topics.IDS if k in self.mix}
+            for k, n in topics.split_of(self.mix).items():
+                setattr(self, k, n)
+        return self
 
     @property
     def total(self) -> int:

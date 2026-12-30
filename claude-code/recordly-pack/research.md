@@ -17,6 +17,8 @@ Priorities, in order: **X traction** (measured likes and reposts on posts publis
 
 ## Requested mix
 
+When the arguments hold `mix="hardware 8, game 5, …"`, those are the owner's topics and they decide what to look for: run `$H topics` for what each means and the category to store it under, and put the topic's id in each story's `kind`. The five category numbers are the same request in the older names.
+
 Always deliver exactly 24 distinct, sourced stories. Preserve the original request. Match its split whenever possible. If the split totals something other than 24, adjust proportionally to 24 and explain changes. Prioritize recent measured X traction. For gaps, search the same category using official releases, advisories, GitHub, Hugging Face, independent tests and original reporting. If needed use a stronger story from another category, recording substitutions in notes. Expand to dated updates with concrete new evidence before considering older, clearly dated material. Never fabricate metrics, repeat stories or weaken sourcing to reach 24.
 
  Always expand via indexed X links and original sources. Use primary-source screenshots for gaps.

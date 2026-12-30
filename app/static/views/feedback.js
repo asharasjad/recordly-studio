@@ -1,6 +1,7 @@
 import { api, esc } from "../api.js";
 
 const KINDS = { hardware: "AI on own hardware", tool: "Free tools", flaw: "Flaws", game: "Games", wildcard: "Wildcard", news: "General news" };
+const kindName = (k) => KINDS[k] || k;      // a new topic shows its id until it gets a name here
 const AREAS = { story: "Choosing stories", hook: "Hook and first line", script: "Script" };
 const VERDICT = { better: ["ok", "Better than usual"], worse: ["err", "Worse than usual"], usual: ["", "About usual"] };
 const STATUS = { approved: ["ok", "Approved"], skipped: ["", "Skipped"], undone: ["", "Undone"] };
@@ -15,14 +16,14 @@ const pill = ([tone, text]) => `<span class="pill ${tone}">${esc(text)}</span>`;
 const list = (items) => `<ul class="fb-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
 
 function headline(s) {
-  if (s.type === "mix") return `${s.slots} fewer ${KINDS[s.from].toLowerCase()}, ${s.slots} more ${KINDS[s.to].toLowerCase()} per batch`;
+  if (s.type === "mix") return `${s.slots} fewer ${kindName(s.from).toLowerCase()}, ${s.slots} more ${kindName(s.to).toLowerCase()} per batch`;
   return s.type === "drop_rule" ? `Stop using this rule: ${s.text}` : s.text;
 }
 
 function evidence(s) {
   if (s.type === "mix")
     return Object.entries(s.evidence)
-      .map(([k, e]) => `${KINDS[k]}: middle video ${num(e.median_views_72h)} views, ${pct(e.share_over_10k)} above 10K (${e.videos} videos, ${e.batches} batches)`)
+      .map(([k, e]) => `${kindName(k)}: middle video ${num(e.median_views_72h)} views, ${pct(e.share_over_10k)} above 10K (${e.videos} videos, ${e.batches} batches)`)
       .join("<br>");
   if (!s.evidence) return "";
   return `<details><summary>Based on ${s.evidence.length} videos</summary>${list(s.evidence.map((e) => `${e.title} (${num(e.views_72h)} views)`))}</details>`;
@@ -66,7 +67,7 @@ function video(v, note) {
     ["Sends", num(v.sends)],
   ];
   return `<div class="fb-video">${head}
-    <div class="row-wrap fb-small">${v.vs_usual == null ? "" : pill([tone, `${v.vs_usual}× usual`])}${v.kind ? pill(["", KINDS[v.kind] || v.kind]) : ""}</div>
+    <div class="row-wrap fb-small">${v.vs_usual == null ? "" : pill([tone, `${v.vs_usual}× usual`])}${v.kind ? pill(["", kindName(v.kind)]) : ""}</div>
     <dl class="fb-facts">${facts.map(([k, x]) => `<div><dt>${k}</dt><dd class="num">${x}</dd></div>`).join("")}</dl>
     ${note?.worked ? `<p class="fb-text"><b class="fb-good">Worked</b> ${esc(note.worked)}</p>` : ""}
     ${note?.didnt ? `<p class="fb-text"><b class="fb-bad">Didn't</b> ${esc(note.didnt)}</p>` : ""}
@@ -99,7 +100,7 @@ function reviewHtml(r) {
     ${r.batches.map((b) => batch(r, b)).join("")}
     <details class="panel"><summary class="fb-batch-name">Results per kind of story</summary>
       <p class="faint fb-small">From the last ${r.pool.length} finished batches, views at 3 days.</p>
-      ${kinds.map(([k, s]) => `<div class="row-between fb-kind"><span>${KINDS[k]}</span><span class="muted num">${num(s.median_views_72h)} middle, ${pct(s.share_over_10k)} above 10K, ${s.videos} videos</span></div>`).join("")}
+      ${kinds.map(([k, s]) => `<div class="row-between fb-kind"><span>${kindName(k)}</span><span class="muted num">${num(s.median_views_72h)} middle, ${pct(s.share_over_10k)} above 10K, ${s.videos} videos</span></div>`).join("")}
     </details>`;
 }
 
@@ -133,7 +134,7 @@ export function renderFeedback(container, ctx) {
       ${reviews.length > 1 ? `<label class="field"><span>Review</span><select id="fb-pick">${reviews.map((r) => `<option value="${r.id}" ${r === shown ? "selected" : ""}>${day(r.started_at)}: ${esc(r.batches.map((b) => b.name).join(", "))}</option>`).join("")}</select></label>` : ""}
       ${shown ? reviewHtml(shown) : `<div class="empty"><h3>No review yet</h3><p>Press Review now to make the first one.</p></div>`}
       <div class="panel stack-sm"><h2 class="panel-title">In use now</h2>
-        <p class="muted fb-text">Mix per batch: ${Object.entries(mix).map(([k, n]) => `${n} ${esc((KINDS[k] || k).toLowerCase())}`).join(", ")}.</p>
+        <p class="muted fb-text">Mix per batch: ${Object.entries(mix).map(([k, n]) => `${n} ${esc(kindName(k).toLowerCase())}`).join(", ")}.</p>
         ${rules.length ? list(rules.map((r) => `${AREAS[r.area]}: ${r.text}`)) : `<p class="muted fb-text">No approved rules yet.</p>`}
       </div>
     </div>`;

@@ -240,7 +240,7 @@ class Pipeline:
         request = data.request.model_copy(update={"channel": channel})
         if existing:
             # The story list doesn't say where it ran; keep the run's own runner so a laptop run is scripted on the laptop.
-            request = request.model_copy(update={"runner": existing.request.runner})
+            request = request.model_copy(update={"runner": existing.request.runner, "mix": existing.request.mix})
         pack = {
             "date": date,
             "channel": channel,

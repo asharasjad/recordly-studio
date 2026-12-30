@@ -55,6 +55,8 @@ def mine(run: dict) -> bool:
 def mix(request: dict, standard: dict[str, int] | None = None, past=()) -> dict[str, int]:
     """The app's numbers per category as story desk kinds. Numbers saved before the new mix mean the standard one, which
     comes from Studio's settings (news.desk_mix)."""
+    if sent := {k: int(n) for k, n in (request.get("mix") or {}).items() if int(n) > 0}:
+        return sent                                  # the app's own list of topics: nothing to guess
     standard = {k: int(n) for k, n in (standard or {}).items() if k in STANDARD and int(n) > 0} or STANDARD
     q = {k: int(request.get(k) or 0) for k in SPLIT}
     n = {k: standard.get(k, 0) for k in STANDARD}
@@ -171,9 +173,14 @@ class Desk:
         rules = state["rules"] if "rules" in state else recordly.playbook(brain)      # a resumed batch keeps its mix and rules
         self.save(rid, mix=kinds, rules=rules)
         count = sum(kinds.values())
+        listed = (self.api("GET", "/api/topics") or {}).get("topics") or []
+        names = {**{t["id"]: t["title"] for t in listed}, **NAMES}
+        # Topics the desk may not know yet: what they are and which category they are stored under.
+        extra = {t["id"]: {"about": t["about"], "category": t["category"]} for t in listed if t["id"] in kinds and t["id"] not in STANDARD}
         if not (folder / "plan.txt").exists():
-            self.note(rid, f"Finding {count} stories: " + ", ".join(f"{n} {NAMES[k]}" for k, n in kinds.items()) + ".")
-        env = dict(os.environ, DESK_MIX=" ".join(f"{k}={n}" for k, n in kinds.items()), DESK_FOCUS=run["request"].get("focus") or "", DESK_RULES=rules)
+            self.note(rid, f"Finding {count} stories: " + ", ".join(f"{n} {names.get(k, k)}" for k, n in kinds.items()) + ".")
+        env = dict(os.environ, DESK_MIX=" ".join(f"{k}={n}" for k, n in kinds.items()), DESK_FOCUS=run["request"].get("focus") or "", DESK_RULES=rules,
+                   DESK_TOPICS=json.dumps(extra) if extra else "")
         env.pop("DESK_PARTIAL", None)
         tries, code = 0, None
         while code != 0:

@@ -20,8 +20,9 @@ from typing import Any
 
 from .brain import BrainStore
 from .store import Store, channel_of
+from .topics import IDS, split_of
 
-KINDS = ("hardware", "tool", "flaw", "game", "wildcard", "news")
+KINDS = (*IDS, "news")
 AREAS = ("story", "hook", "script")
 HOURS = (6, 24, 72)
 READY_H = 72            # a batch is reviewed once its newest video is this old
@@ -115,12 +116,6 @@ def usual_range(values: list[int], n: int) -> list[int] | None:
     rnd = random.Random(7)
     got = sorted(statistics.median(rnd.choices(values, k=n)) for _ in range(1000))
     return [round(got[50]), round(got[949])]
-
-
-def split_of(mix: dict[str, int]) -> dict[str, int]:
-    """Story kinds as the categories the iPhone app shows."""
-    n = {k: int(mix.get(k) or 0) for k in KINDS}
-    return {"top": n["game"] + n["wildcard"], "hacks": n["flaw"], "repos": n["tool"], "models": 0, "workstation": n["hardware"]}
 
 
 class Feedback:

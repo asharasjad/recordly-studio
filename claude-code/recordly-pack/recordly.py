@@ -6,6 +6,7 @@ creates (default ~/.config/recordly/token, mode 600). It is never printed.
 
   recordly.py status                    is the server up?
   recordly.py history [--channel vc]    stories already covered on that channel (avoid repeats)
+  recordly.py topics                    the owner's topics: what each means and where it is stored
   recordly.py playbook                  the story mix and rules the owner approved from past results; follow them
   recordly.py next                      wait for the owner to tap "Find news" in the app; claims it
   recordly.py stories FILE [--run ID] [--date D]   send stories; prints the run id
@@ -96,6 +97,8 @@ def request_args(q: dict) -> str:
         args = "channel=vc " + " ".join(f"{k}={q.get(k, 0)}" for k in VC_ARGS)
     else:
         args = " ".join(f"{k}={q.get(k, 0)}" for k in AI_ARGS)
+        if q.get("mix"):
+            args += ' mix="' + ", ".join(f"{k} {n}" for k, n in q["mix"].items() if n) + '"'
     return args + (f' focus="{q["focus"]}"' if q.get("focus") else "")
 
 
@@ -364,6 +367,10 @@ def main(argv: list[str]) -> None:
         b = fetch_brain()
         print("Stories per kind in a standard batch: " + ", ".join(f"{k} {n}" for k, n in ((b.get("news") or {}).get("desk_mix") or {}).items()))
         print(playbook(b) or "No approved rules yet.")
+
+    elif cmd == "topics":
+        for t in call("GET", "/api/topics")["topics"]:
+            print(f"{t['id']} ({t['title']}, category {t['category']}, {t['count']} in a standard batch): {t['about']}")
 
     elif cmd == "next":
         deadline = time.time() + 540

@@ -20,7 +20,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import editorial, markdown, rules, screenshots
+from . import editorial, markdown, rules, screenshots, topics
 from .brain import BrainStore, PROMPT_FILES, PlannerItemIn, PlannerItemUpdate, default_brain
 from .config import VERSION, Config
 from .feedback import Feedback, Refused
@@ -69,6 +69,11 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"version": VERSION, "mode": "claude-code", "token_set": bool(cfg.app_token), "busy": pipeline.busy()}
+
+    @app.get("/api/topics", dependencies=[Depends(auth)])
+    def list_topics():
+        """What the app shows under Story mix for @asharasjad."""
+        return {"topics": topics.listing(brain.get_brain()["news"].get("desk_mix") or {}), "most": topics.MOST}
 
     # ---------- runs (phone) ----------
     @app.get("/api/runs", dependencies=[Depends(auth)])
