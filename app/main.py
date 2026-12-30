@@ -79,7 +79,7 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     @app.get("/api/runs", dependencies=[Depends(auth)])
     def list_runs():
         pipeline.release_overdue()
-        return [r.model_dump() for r in store.runs()[:50]]
+        return [r.model_dump() for r in pipeline.open_runs()[:50]]
 
     @app.post("/api/runs", dependencies=[Depends(auth)])
     def start_run(req: RunRequest):
@@ -90,6 +90,14 @@ def create_app(cfg: Config | None = None, shooter_factory=None) -> FastAPI:
     @app.get("/api/runs/{run_id}", dependencies=[Depends(auth)])
     def get_run(run_id: str):
         return run_or_404(run_id).model_dump()
+
+    @app.post("/api/runs/{run_id}/archive", dependencies=[Depends(auth)])
+    def archive_run(run_id: str):
+        run_or_404(run_id)
+        try:
+            return pipeline.archive(run_id).model_dump()
+        except ValueError as e:
+            raise HTTPException(409, str(e))
 
     @app.post("/api/runs/{run_id}/approve-stories", dependencies=[Depends(auth)])
     def approve_stories(run_id: str, body: dict = Body(...)):

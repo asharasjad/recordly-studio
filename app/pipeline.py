@@ -22,7 +22,7 @@ import time
 import traceback
 import uuid
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import markdown, screenshots
@@ -38,6 +38,8 @@ CHECK_MINUTES = 25   # how long Claude Code gets to check the screenshots before
 
 # Phases a run can be stopped in from the phone: before screenshots start.
 STOPPABLE = ("queued", "researching", "storyReview", "scripting")
+WORKING = ("queued", "researching", "scripting", "capturing")
+KEEP_DAYS = 3       # a run that hasn't moved for this long leaves the phone's list
 STOPPED = "This run was stopped from the phone."
 
 def fallbacks(video: dict, beat: dict) -> list[dict]:
@@ -163,6 +165,8 @@ class Pipeline:
         latest = self.store.get_run(run.id) or run
         data = latest.model_dump()
         data.update(kw)
+        if data["phase"] != latest.phase:
+            data["moved_at"] = now_iso()
         new = Run.model_validate(data)
         self.store.save_run(new)
         return new
@@ -389,6 +393,26 @@ class Pipeline:
         return self._update(run, phase="failed", error=error[:500], step="Stopped by Claude Code")
 
     # ---------- phone side ----------
+    def archive(self, run_id: str) -> Run:
+        """Takes a finished or waiting run off the phone's list. Nothing is deleted."""
+        with self._lock:
+            run = self.store.get_run(run_id)
+            if not run:
+                raise ValueError("No such run.")
+            if run.phase in WORKING:
+                raise ValueError("This run is still working. Stop it first.")
+            return self._update(run, archived=True)
+
+    def open_runs(self) -> list[Run]:
+        """The runs the phone shows. One that hasn't moved on for KEEP_DAYS is taken off the list, so an old batch
+        never comes back in place of a new one."""
+        with self._lock:
+            limit = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
+            for run in self.store.runs():
+                if not run.archived and run.phase not in WORKING and datetime.fromisoformat((run.moved_at or run.started_at).replace("Z", "+00:00")) < limit:
+                    self._update(run, archived=True)
+            return sorted((r for r in self.store.runs() if not r.archived), key=lambda r: r.started_at, reverse=True)
+
     def stop(self, run_id: str) -> Run:
         """The owner stops a run from the phone. The runner sees it and ends that Claude Code job."""
         with self._lock:

@@ -90,6 +90,10 @@ class Run(BaseModel):
     checking_until: Optional[float] = None
     # The owner stopped this run from the phone. Claude Code can't bring it back.
     stopped: bool = False
+    # When the phase last changed (runs from before 30 Dec 2026 don't have it).
+    moved_at: Optional[str] = None
+    # Off the phone's list. Its pack stays here, because repeats are checked against every earlier pack.
+    archived: bool = False
 
 
 # ---- Research output (what Claude submits) ----
